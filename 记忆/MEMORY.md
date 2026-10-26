@@ -815,3 +815,47 @@ netstat -ano | grep 9421          # 要看到 ESTABLISHED，只有 LISTENING 就
 WebGL canvas 下 `PrintWindow(hwnd, mdc, 2)` 返回的是**上一次的旧帧**，看起来"点击没反应"，实际早就生效了。
 必须用 `ImageGrab.grab(bbox=窗口矩形)` 抓真实屏幕（要求窗口在前台、没被遮挡）。
 
+
+---
+
+## 22. ★★ 终局结论：鼠标注入在这款游戏上无效（2026-10-26 23:50，硬证据）
+
+### 验证条件（全部正确才叫有效验证）
+
+| 检查项 | 实测 |
+|---|---|
+| 窗口置前（AttachThreadInput 强制） | ✅ 前台 = 极品三国志 |
+| 光标位置 SetCursorPos | ✅ (1435,1447) 与目标完全一致 |
+| `WindowFromPoint` 光标下的窗口 | ✅ 极品三国志 |
+| 点击瞬间 `GetForegroundWindow` | ✅ 极品三国志 |
+| 抓图方式 | ✅ ImageGrab 真实屏幕（不是 PrintWindow） |
+| **点击结果** | ❌ **画面 0.00% 变化** |
+
+**结论：`SendInput` / `mouse_event` 对游戏 canvas 完全无效，与焦点、坐标、遮挡都无关。**
+微信小程序的输入转发层只认真实硬件输入（Raw Input / HID），程序生成的鼠标事件被丢弃。
+
+### 因此 computer use 的鼠标点击也不行
+
+computer use 底层就是 SendInput / pyautogui，没有特权。它在这款游戏上和脚本一样点不动。
+
+### 三种输入通道的最终结论
+
+| 通道 | 结论 |
+|---|---|
+| Windows 鼠标注入（SendInput / mouse_event / 窗口消息） | ❌ **彻底无效**（多种方式、条件全对时仍 0 变化） |
+| **CDP `Input.dispatchTouchEvent`** | ✅ **唯一有效的软件方案**（已验证：点掉公告、点民情、升级武将、点底栏） |
+| 安卓 adb `input tap` | ✅ 系统级触摸，确定有效（需设备） |
+| 硬件 HID（Arduino / 罗技 G 系列宏） | ✅ 物理真输入，任何软件都分不出来（要花钱/要对应设备） |
+
+### 为什么必须用"触摸"而不是"鼠标"，即使用了 CDP
+
+游戏是移动端环境，Laya 引擎只监听 touch 事件。
+CDP 的 `dispatchMouseEvent` **无效**，`dispatchTouchEvent` **有效**（实测）。
+
+### 下一步唯一的优化方向
+
+CDP 通道不稳定的根源是 **frida attach 到容器进程，容器会重建/复用**。
+可行改进：改 WMPFDebugger 用 frida 的 **child-gating / child-added** 事件，
+自动捕获新容器进程并注入，而不是手动 attach 一个固定 pid。
+这样容器重建后能自动接上，不用每次重来。
+

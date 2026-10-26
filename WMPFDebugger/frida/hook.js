@@ -172,8 +172,15 @@ const handleOnLoadStart = (a1, config) => {
 
     const remoteDebugModePtr = remoteDebugConfigPtr
             .add(structOffsets.RemoteDebugModeOffset);
-    send(`[hook] remote debug mode: ${remoteDebugModePtr.readInt()} -> 1`);
+    const curMode = remoteDebugModePtr.readInt();
+    // ★ 关键：如果已经是 1，微信不会重新建连（只会连上立刻断开）。
+    // 必须先清零，让它走一次 0 -> 1 的状态转换，才会真正重建调试连接。
+    remoteDebugModePtr.writeInt(0);
+    try {
+        Thread.sleep(0.05);
+    } catch (e) {}
     remoteDebugModePtr.writeInt(1);
+    send(`[hook] remote debug mode: ${curMode} -> 0 -> 1 (强制重置)`);
 };
 
 const patchOnLoadStart = (base, config) => {
