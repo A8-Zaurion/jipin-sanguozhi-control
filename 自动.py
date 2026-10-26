@@ -90,18 +90,9 @@ class Auto:
                 time.sleep(0.5)
                 l, t, r, b = self.rect()
                 W, H = r - l, b - t
-        hdc = u.GetWindowDC(self.hwnd)
-        mdc = g.CreateCompatibleDC(hdc)
-        bmp = g.CreateCompatibleBitmap(hdc, W, H)
-        g.SelectObject(mdc, bmp)
-        u.PrintWindow(self.hwnd, mdc, 2)
-        bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), W, -H, 1, 32, 0, 0, 0, 0, 0, 0)
-        buf = ctypes.create_string_buffer(W * H * 4)
-        g.GetDIBits(mdc, bmp, 0, H, buf, ctypes.byref(bi), 0)
-        g.DeleteObject(bmp)
-        g.DeleteDC(mdc)
-        u.ReleaseDC(self.hwnd, hdc)
-        self._img = Image.frombuffer("RGBA", (W, H), buf, "raw", "BGRA", 0, 1).convert("RGB")
+        # ★ 必须用真实屏幕抓图：WebGL canvas 下 PrintWindow 会返回陈旧的旧帧
+        from PIL import ImageGrab
+        self._img = ImageGrab.grab(bbox=(l, t, r, b), all_screens=True).convert("RGB")
         return self._img
 
     # ---------- 识别 ----------

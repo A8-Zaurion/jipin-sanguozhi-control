@@ -136,8 +136,8 @@ const handleOnLoadStart = (a1, config) => {
     // 1302: from services
     // 1308: minigame?
     const sceneNumberArray = [
-        1005, 1007, 1008, 1011, 1012, 1023, 1027, 1035, 1037, 1053, 1074, 1101, 1145, 1178,
-        1256, 1260, 1302, 1308,
+        1000, 1001, 1005, 1007, 1008, 1011, 1012, 1023, 1027, 1035, 1037, 1053, 1074, 1101,
+        1145, 1178, 1256, 1260, 1302, 1308,
     ];
     const sceneVal = miniappScenePtr.readInt();
     send(`[hook] scene = ${sceneVal}`);
