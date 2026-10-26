@@ -27,18 +27,21 @@ REGIONS = [
     ("btm",   (0.00, 0.870, 1.00, 1.000)),   # 底栏/底部按钮
 ]
 GRID = (24, 12)   # 每块缩到 24x12
-UNKNOWN_DIST = 2.0   # 距离超过这个值判定为"没见过的界面"（实测已知界面 0.3~1.4，次优常>2.5）
+UNKNOWN_DIST = 4.5   # 超过则记一笔"未见过的界面"（仍返回最近名字，不中断流程）
+# 实测：同界面不同武将立绘最大 4.30；不同界面通常 > 5
+# 区域权重：标题/底栏决定"这是什么界面"，中部（立绘、地图）同类界面差异大，降权
+WEIGHTS = {"title": 1.0, "mid": 0.35, "btm": 1.0}
 
 
 def signature(img):
-    """把图片压成固定长度向量，O(ms) 级"""
+    """把图片压成固定长度向量，O(ms) 级。title/btm 权重高，mid（立绘/地图）降权"""
     g = img.convert("L")
     W, H = g.size
     vec = []
     for name, (x0, y0, x1, y1) in REGIONS:
         box = (int(x0 * W), int(y0 * H), int(x1 * W), int(y1 * H))
         patch = g.crop(box).resize(GRID, Image.BILINEAR)
-        vec.append(np.asarray(patch, dtype=np.float32).ravel() / 255.0)
+        vec.append(np.asarray(patch, dtype=np.float32).ravel() / 255.0 * WEIGHTS[name])
     return np.concatenate(vec)
 
 

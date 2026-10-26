@@ -108,6 +108,8 @@ class Auto:
     def identify(self):
         """只算 3 个锚点区域，不用全图"""
         img = self.grab(force=True)
+        # 全图平均亮度：判断有没有半透明遮罩（弹窗打开时明显变暗）
+        self.bright = float(np.asarray(img.convert("L"), dtype=np.float32).mean())
         sig = UI.signature(img)
         if not self.fp:
             return "?", 0.0
@@ -116,14 +118,14 @@ class Auto:
             d = min(float(np.linalg.norm(sig - np.array(s, dtype=np.float32))) for s in samples)
             if d < bd:
                 bd, best = d, name
-        # 距离太大 = 没见过的界面，存一张图留给人工命名（自学习入口）
+        # 距离太大 = 没见过的界面：存图留档，但仍返回最近名字（不中断流程）
         if bd > UI.UNKNOWN_DIST:
             p = os.path.join(ROOT, "截图", "未知_" + time.strftime("%H%M%S") + ".png")
             try:
                 img.save(p)
             except Exception:
                 pass
-            return "未知(%s)" % best, bd
+            best = best + "?"
         return best, bd
 
     # ---------- 输入 ----------
@@ -162,7 +164,7 @@ class Auto:
         while time.time() - t0 < timeout:
             ui, d = self.identify()
             last = (ui, d)
-            base = ui.split("(")[0]
+            base = ui.rstrip("?")
             if base in targets:
                 return ui, d, time.time() - t0
             time.sleep(poll)
@@ -183,7 +185,7 @@ class Auto:
             try:
                 if op == "id":
                     ui, d = self.identify()
-                    rec.update(ui=ui, dist=round(d, 2))
+                    rec.update(ui=ui, dist=round(d, 2), bright=round(getattr(self, "bright", 0), 1))
                 elif op == "tap":
                     self.tap(float(parts[1]), float(parts[2]))
                     rec["at"] = [parts[1], parts[2]]
@@ -193,16 +195,16 @@ class Auto:
                     rec["at"] = [parts[1], parts[2]]
                     time.sleep(CLICK_WAIT)
                     ui, d = self.identify()
-                    rec.update(ui=ui, dist=round(d, 2))
+                    rec.update(ui=ui, dist=round(d, 2), bright=round(getattr(self, "bright", 0), 1))
                 elif op == "tapw":
                     # tap + 等目标界面出现（替代 sleep，快很多）
                     self.tap(float(parts[1]), float(parts[2]))
                     rec["at"] = [parts[1], parts[2]]
                     ui, d, el = self.wait_for(parts[3], timeout=float(parts[4]) if len(parts) > 4 else 3.0)
-                    rec.update(ui=ui, dist=round(d, 2), wait=round(el, 2))
+                    rec.update(ui=ui, dist=round(d, 2), bright=round(getattr(self, "bright", 0), 1), wait=round(el, 2))
                 elif op == "wait":
                     ui, d, el = self.wait_for(parts[1], timeout=float(parts[2]) if len(parts) > 2 else 3.0)
-                    rec.update(ui=ui, dist=round(d, 2), wait=round(el, 2))
+                    rec.update(ui=ui, dist=round(d, 2), bright=round(getattr(self, "bright", 0), 1), wait=round(el, 2))
                 elif op == "drag":
                     self.drag(*[float(p) for p in parts[1:5]])
                     self._img = None
