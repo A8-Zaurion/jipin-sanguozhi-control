@@ -80,6 +80,21 @@ const physToCss = (px, py) => ({
     y: (py - VP.originY) / VP.dpr,
 });
 
+// 拖拽（地图移动）：touchStart → 多次 touchMove → touchEnd
+async function dragCss(x1, y1, x2, y2, steps = 12, stepMs = 18) {
+    const mk = (x, y) => ({ x, y, id: 1, radiusX: 2, radiusY: 2, force: 1 });
+    await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [mk(x1, y1)] });
+    for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const x = x1 + (x2 - x1) * t;
+        const y = y1 + (y2 - y1) * t;
+        await call("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [mk(x, y)] });
+        await sleep(stepMs);
+    }
+    await sleep(90);
+    await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 // ---------- 截图 ----------
 function shot(name) {
     const grabPy = path.join(__dirname, "抓屏.py");
@@ -135,6 +150,18 @@ function shot(name) {
                 console.log(`点击 CSS(${x}, ${y})`);
                 await sleep(400);
             }
+        } else if (cmd === "drag") {
+            const [x1, y1, x2, y2] = process.argv.slice(3, 7).map(Number);
+            if ([x1, y1, x2, y2].some((v) => !Number.isFinite(v))) {
+                console.log("用法: node 三国.js drag <x1> <y1> <x2> <y2>");
+            } else {
+                await dragCss(x1, y1, x2, y2);
+                console.log(`拖拽 CSS(${x1},${y1}) -> (${x2},${y2})`);
+            }
+        } else if (cmd === "text") {
+            const s = process.argv[3] || "";
+            await call("Input.insertText", { text: s });
+            console.log("已输入: " + s);
         } else if (cmd === "eval") {
             const v = await evaluate(process.argv[3]);
             console.log(typeof v === "string" ? v : JSON.stringify(v ?? null, null, 2));
