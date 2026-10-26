@@ -6,20 +6,20 @@
     "process": "WeChatAppEx.exe",
     "class": "Chrome_WidgetWin_0",
     "note": "微信小程序容器。每次「重新进入小程序」都会重建进程，hook 会丢，需重启 WMPFDebugger",
-    "last_size": "812 x 1458 @ (1034,124)  <- 每次重进都会变，需重新确认"
+    "last_size": "820 x 1466 @ (1030,120)"
   },
   "cdp": {
     "url": "ws://127.0.0.1:62000",
     "debug_port": 9421,
     "viewport": {
-      "cssW": 393,
-      "cssH": 723,
+      "cssW": 397,
+      "cssH": 727,
       "dpr": 2,
       "originX": 12,
       "originY": -1,
-      "canvas": "layaCanvas 784x1356 物理",
+      "canvas": "layaCanvas 792x1364 物理",
       "convert": "cssX=(物理x-originX)/dpr ; cssY=(物理y-originY)/dpr",
-      "note": "originX/originY 是 canvas 在窗口内的物理偏移。窗口尺寸变化后必须重新标定（注入红框+绿点抓图比对）"
+      "note": "窗口变化后必须重标；当前窗口 820x1466 @(1030,120)"
     }
   },
   "rules": {
@@ -159,5 +159,16 @@
       ],
       "含义": "英雄属性面板（等级/升级/突破/后军弓兵/前军步兵）"
     }
+  ],
+  "tools": [
+    "三国.js(node旧版)",
+    "自动.py(单进程推荐)",
+    "界面.py(指纹识别)",
+    "复盘.py(自动统计)",
+    "抓屏.py",
+    "点屏幕.py",
+    "找标记.py",
+    "粘贴.py",
+    "对比.py"
   ]
 }
