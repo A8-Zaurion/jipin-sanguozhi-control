@@ -129,3 +129,52 @@ def 标签(g):
     """只读按钮标签（不截图、不采样）—— 页面识别专用，约 15ms"""
     import 钮
     return [(h["label"], h["cx"], h["cy"]) for h in 钮.列(g)]
+
+
+JS_可点 = r"""
+(function(){
+  var L = window.frames[1].Laya, P = L.Point;
+  var out = [], n = 0;
+  function walk(node, d){
+    if (!node || d > 40 || n > 20000) return;
+    if (node.visible === false || node.alpha === 0) return;
+    n++;
+    try {
+      var w = node.width || 0, h = node.height || 0;
+      var ev = (node._events && Object.keys(node._events).length) || node._clickHandler || node.clickHandler;
+      if (node.mouseEnabled !== false && ev && w > 25 && h > 25 && w < 400 && h < 200){
+        var a = node.localToGlobal(new P(0,0));
+        out.push({t: (typeof node.text === "string" ? node.text.slice(0,12) :
+                      (typeof node.label === "string" ? node.label.slice(0,12) : "")),
+                  cls: ((node.constructor && node.constructor.name) || "?").slice(0,8),
+                  sk: (function(){try{return (node.skin||"").slice(-30);}catch(e){return "";}})(),
+                  x0: a.x, y0: a.y, x1: a.x + w, y1: a.y + h,
+                  w: w, h: h});
+      }
+    } catch(e){}
+    var ch = node._childs || node.children;
+    if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d+1);
+  }
+  walk(L.stage, 0);
+  return JSON.stringify({n: n, hits: out});
+})
+"""
+
+
+def 可点(g):
+    """列出当前屏幕**所有可点区域**（文字按钮 / 图标按钮 / 纯绘制按钮），来自游戏内存，零截图。
+
+    2026-10-27 22:30 验证：429 个节点中筛出 30 个可点区域，全部带精确坐标。
+    这是"消灭看图"的第三层：前两层是 text/label 和 skin，这一层覆盖没有任何名字的自绘按钮。
+    """
+    import json
+    import 找字
+    raw = g.eval("(%s)()" % JS_可点.strip())
+    if not raw:
+        return []
+    出 = []
+    for h in json.loads(raw).get("hits", []):
+        cx, cy = 找字.转((h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2)
+        出.append({"名": h["t"] or h["sk"] or "-", "类": h["cls"], "皮肤": h["sk"],
+                   "点": (cx, cy), "尺寸": (int(h["w"]), int(h["h"]))})
+    return 出
