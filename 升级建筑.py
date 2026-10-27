@@ -76,7 +76,12 @@ def 升到(g, 目标=5, 最多=12, 等=1.9):
             bars = [b for b in 领礼包._金宽条(a, 最小宽=110, 最小高=34) if b[1] > 420]
             if bars:
                 x, y, _ = bars[0]
-                g.tap(x, y, hold_ms=150, 后等=2.0)
+                g.tap(x, y, hold_ms=150, 后等=1.8)
+                b2 = 刷怪.取图(g)
+                # 左总 16:56：「XX 未处于空闲状态」这种提示 = 这个建筑占着，直接跳过，别反复点
+                if 刷怪.弹窗度(b2) > 2.0 and 绿钮(b2) == []:
+                    print("    ⚠ 提示「未处于空闲状态」→ 跳过这个建筑，不再点", flush=True)
+                    return -1
                 print("    点了时间按钮(%d,%d)，已排队升级" % (x, y), flush=True)
                 return 次 + 1
             break
@@ -124,7 +129,10 @@ def 主(建筑="锯木厂", 目标=5):
         g.tap(x, y, hold_ms=160, 后等=2.6)
         print("已进入「%s」升级面板：开始连点" % 建筑, flush=True)
         次 = 升到(g, 目标)
-        print("完成：%s 点了 %d 次直接升级，用时 %.1fs" % (建筑, 次, time.time() - t0))
+        if 次 < 0:
+            print("跳过：%s 当前不空闲（或不可升级），用时 %.1fs" % (建筑, time.time() - t0))
+        else:
+            print("完成：%s 处理 %d 次，用时 %.1fs" % (建筑, 次, time.time() - t0))
     finally:
         g.close()
     return 0
