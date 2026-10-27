@@ -24,9 +24,14 @@ JS = r"""
   var out = [], n = 0;
   var P = (L.Point || function(){});
   function pos(node){
+    // 用包围盒两个角点求中心：Laya 文字节点常带中心锚点(pivot)，
+    // 直接 localToGlobal(0,0) 可能已经是中心，再加 w/2 就会偏出去（左总反馈点错位置的真因）
     try {
-      var p = node.localToGlobal(new P(0,0));
-      return [Math.round(p.x), Math.round(p.y)];
+      var w = node.width || 0, h = node.height || 0;
+      var a = node.localToGlobal(new P(0,0));
+      if (!w && !h) return [Math.round(a.x), Math.round(a.y)];
+      var b = node.localToGlobal(new P(w,h));
+      return [Math.round(a.x), Math.round(a.y), Math.round(b.x), Math.round(b.y)];
     } catch(e){ return null; }
   }
   function walk(node, depth){
@@ -35,7 +40,11 @@ JS = r"""
     var t = node.text;
     if (typeof t === "string" && t.indexOf(kw) >= 0 && node.visible !== false){
       var p = pos(node);
-      if (p) out.push({text: t.slice(0,24), x: p[0], y: p[1],
+      if (p) out.push({text: t.slice(0,24),
+                       x: Math.min(p[0], p[2] !== undefined ? p[2] : p[0]),
+                       y: Math.min(p[1], p[3] !== undefined ? p[3] : p[1]),
+                       x2: Math.max(p[0], p[2] !== undefined ? p[2] : p[0]),
+                       y2: Math.max(p[1], p[3] !== undefined ? p[3] : p[1]),
                        w: Math.round(node.width||0), h: Math.round(node.height||0)});
     }
     var ch = node._childs || node.children || null;
@@ -68,6 +77,13 @@ def 自标定(g):
     # 关键：找字 返回的已经是"当前页 CSS 坐标"，必须让 tap 不再二次缩放
     g.基准 = (cr["w"], cr["h"])
     return (sx, sy, ox, oy)
+
+
+def 中心(h):
+    """控件中心（舞台坐标）—— 用包围盒，避免 pivot 导致的偏移"""
+    x = (h.get("x", 0) + h.get("x2", h.get("x", 0))) / 2.0
+    y = (h.get("y", 0) + h.get("y2", h.get("y", 0))) / 2.0
+    return 转(x, y)
 
 
 def 转(x, y):

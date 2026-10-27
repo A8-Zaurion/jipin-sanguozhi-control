@@ -28,7 +28,7 @@ def 快照(g):
         s = t["text"].strip()
         if not s or not 找字.在视口(g, t):
             continue
-        x, y = 找字.转(t["x"] + t["w"] // 2, t["y"] + t["h"] // 2)
+        x, y = 找字.中心(t)
         出.setdefault(s, (x, y))
     return 出
 
@@ -40,7 +40,7 @@ def 多点(g):
         s = t["text"].strip()
         if not s or not 找字.在视口(g, t):
             continue
-        x, y = 找字.转(t["x"] + t["w"] // 2, t["y"] + t["h"] // 2)
+        x, y = 找字.中心(t)
         出.append((s, x, y))
     return 出
 
