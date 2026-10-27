@@ -135,10 +135,9 @@ const handleOnLoadStart = (a1, config) => {
     // 1260: from frequently used
     // 1302: from services
     // 1308: minigame?
-    // ★ 2026-10-27 收窄策略：只处理游戏自己的场景。
-    // 1400 = 微信游戏入口（游戏真实启动场景）；1101 = 被改写后的重载场景。
-    // 其它 applet 一概不碰，避免连带把游戏搞崩。
-    const HOOK_SCENES = [1400, 1101];
+    // ★ 2026-10-27 收窄策略：只处理游戏可能出现的启动场景。
+    // 1400 = 微信游戏入口；1000 = 游戏中心/最近玩过；1023 = 会话卡片；1101 = 被改写后的重载
+    const HOOK_SCENES = [1000, 1023, 1400, 1101];
     const sceneVal = miniappScenePtr.readInt();
     send(`[hook] scene = ${sceneVal}`);
 
@@ -149,9 +148,8 @@ const handleOnLoadStart = (a1, config) => {
 
     // scene 必须改写：实测不改写微信根本不建调试连接。
     // 但只允许改写一次（每个进程），防止 1400->1101->重载->再改写 的死循环。
-    if (sceneVal === 1400 && !globalThis.__sceneRewritten) {
-        globalThis.__sceneRewritten = true;
-        send("[hook] scene 1400 -> 1101（本进程仅一次）");
+    if (sceneVal !== 1101) {
+        send(`[hook] scene ${sceneVal} -> 1101（每次加载都改，改写后自然变 1101）`);
         miniappScenePtr.writeInt(1101);
     } else {
         send(`[hook] 保留 scene = ${sceneVal}`);
