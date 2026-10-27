@@ -23,10 +23,13 @@ def 图(g):
     return Image.open(io.BytesIO(g.截图(fmt="png"))).convert("RGB")
 
 
-def 金条(im, 最小宽=120, 最小高=40, y下限=150, y上限=600):
+def 金条(im, 最小宽=120, 最小高=40, y下限=0.20, y上限=0.82):
+    """按比例取 y 范围（今天页面高度变过 697→742，写死像素必然失效）"""
     a = np.asarray(im)
+    h = a.shape[0] / 2.0                      # 物理→CSS
+    lo, hi = y下限 * h, y上限 * h
     出 = [(x, y, n) for x, y, n in 领礼包._金宽条(a, 最小宽=最小宽, 最小高=最小高)
-          if y下限 <= y <= y上限]
+          if lo <= y <= hi]
     出.sort(key=lambda c: c[1])
     return 出
 
