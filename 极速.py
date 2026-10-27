@@ -139,6 +139,20 @@ def 安全点(g, x, y, 标签, 参数, 允许禁区=False):
     if 区 and not 允许禁区:
         return False, "🚫 拒绝：点(%d,%d)落在禁区%s" % (x, y, 区)
     命中, 耗时, d = 点(g, x, y, 标签, 参数)
+    # 自动采样入库：把"点击前是什么界面"和"点了哪里"绑定起来（自我优化的数据源）
+    try:
+        import 界面库
+        名, 分, _, _ = 界面库.认()
+        if 名 is None:
+            名 = "未知_%d" % int(time.time() % 100000)
+            界面库.学(名, "%s(%d,%d)" % (标签, x, y))
+        # 记录动作样本
+        with open("记忆/动作库.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"界面": 名, "相似度": round(分, 4), "动作": 标签,
+                                "x": x, "y": y, "命中": 命中,
+                                "耗时ms": round(耗时)}, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
     return 命中, "点(%d,%d) %s 变化%.1f%% 耗时%.0fms" % (
         x, y, "命中" if 命中 else "未命中", d, 耗时)
 
