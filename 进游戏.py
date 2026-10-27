@@ -59,13 +59,23 @@ def 判定(gray):
     return 最佳, 最佳分
 
 
+_原始尺寸 = [804, 1464]
+
+
 def 取图(g):
-    """JPEG q40 全图：实测 543ms -> 62ms"""
+    """JPEG q40 全图；检测统一归一到 768x1428，点击坐标按原始尺寸换算"""
     raw = g.截图(fmt="jpeg", quality=40)
     img = Image.open(io.BytesIO(raw)).convert("L")
+    _原始尺寸[0], _原始尺寸[1] = img.size
     if img.size != (768, 1428):
         img = img.resize((768, 1428))
     return np.asarray(img, dtype=np.int16), len(raw)
+
+
+def 归一坐标转CSS(nx, ny):
+    """归一图(768x1428)坐标 -> 真实 CSS 坐标"""
+    return (nx * _原始尺寸[0] / 768.0 / 2.0,
+            ny * _原始尺寸[1] / 1428.0 / 2.0)
 
 
 def 主流程(测速=False):
@@ -91,7 +101,8 @@ def 主流程(测速=False):
         if 状态 == "主城" or 测速:
             break
         坐标 = 状态表[状态][2] if 状态 in 状态表 else 未知处理
-        g.tap(*坐标)
+        cx, cy = 归一坐标转CSS(*坐标)
+        g.tap(cx, cy)
         步数 += 1
         time.sleep(0.45)
 
