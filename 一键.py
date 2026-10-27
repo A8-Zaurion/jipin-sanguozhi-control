@@ -134,6 +134,15 @@ def 标签(g):
 JS_可点 = r"""
 (function(){
   var L = window.frames[1].Laya, P = L.Point;
+  var SW = L.stage.width, SH = L.stage.height;
+  var tops = L.stage._childs || L.stage.children || [];
+  function vis(x){ return x && x.visible !== false && x.alpha !== 0; }
+  function full(x){ var w=x.width||0,h=x.height||0; return w >= SW*0.55 && h >= SH*0.55; }
+  // 关键：只走"最上层"的那个全屏可见容器（后添加的盖住前面的）
+  // 2026-10-27 22:38 实测：stage 下 i=1 是底层主界面(413个可点)，i=8 才是当前页面(89个)。
+  // 不过滤就会把后台页面的按钮也算进来，导致"看到 51 个可点但屏幕上只有几个"。
+  var 层 = [];
+  for (var i = 0; i < tops.length; i++) if (vis(tops[i]) && full(tops[i])) 层.push(i);
   var out = [], n = 0;
   function walk(node, d){
     if (!node || d > 40 || n > 20000) return;
@@ -148,15 +157,23 @@ JS_可点 = r"""
                       (typeof node.label === "string" ? node.label.slice(0,12) : "")),
                   cls: ((node.constructor && node.constructor.name) || "?").slice(0,8),
                   sk: (function(){try{return (node.skin||"").slice(-30);}catch(e){return "";}})(),
-                  x0: a.x, y0: a.y, x1: a.x + w, y1: a.y + h,
-                  w: w, h: h});
+                  x0: a.x, y0: a.y, x1: a.x + w, y1: a.y + h, w: w, h: h});
       }
     } catch(e){}
     var ch = node._childs || node.children;
     if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d+1);
   }
-  walk(L.stage, 0);
-  return JSON.stringify({n: n, hits: out});
+  // 从最上层往下找，取第一个真的有可点内容的层（最后一层可能是遮罩/空层）
+  var 用 = -1;
+  if (!层.length) { walk(L.stage, 0); }
+  else {
+    for (var j = 层.length - 1; j >= 0; j--){
+      out = []; n = 0;
+      walk(tops[层[j]], 0);
+      if (out.length > 0){ 用 = 层[j]; break; }
+    }
+  }
+  return JSON.stringify({n: n, 层: 层, 用: 用, hits: out});
 })
 """
 
