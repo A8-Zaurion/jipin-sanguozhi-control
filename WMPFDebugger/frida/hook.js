@@ -173,14 +173,19 @@ const handleOnLoadStart = (a1, config) => {
     const remoteDebugModePtr = remoteDebugConfigPtr
             .add(structOffsets.RemoteDebugModeOffset);
     const curMode = remoteDebugModePtr.readInt();
-    // ★ 关键：如果已经是 1，微信不会重新建连（只会连上立刻断开）。
-    // 必须先清零，让它走一次 0 -> 1 的状态转换，才会真正重建调试连接。
-    remoteDebugModePtr.writeInt(0);
-    try {
-        Thread.sleep(0.05);
-    } catch (e) {}
-    remoteDebugModePtr.writeInt(1);
-    send(`[hook] remote debug mode: ${curMode} -> 0 -> 1 (强制重置)`);
+    // ★ 只有在模式不是 1 时才做 0 -> 1 转换。
+    // 原版无条件重置会造成死循环：重置 -> 小程序重载 -> OnLoadStart -> 再重置 -> 再重载…
+    // 表现就是"游戏刚打开就被关掉"（2026-10-27 实测）。
+    if (curMode === 1) {
+        send(`[hook] remote debug mode 已是 1，跳过重置（防重载死循环）`);
+    } else {
+        remoteDebugModePtr.writeInt(0);
+        try {
+            Thread.sleep(0.05);
+        } catch (e) {}
+        remoteDebugModePtr.writeInt(1);
+        send(`[hook] remote debug mode: ${curMode} -> 0 -> 1 (首次重置)`);
+    }
 };
 
 const patchOnLoadStart = (base, config) => {
