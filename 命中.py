@@ -69,8 +69,63 @@ JS = r"""
 """
 
 
+JS_严 = r"""
+(function(sx, sy){
+  // 严格版：不跳过任何层，直接回答"这个点最上层是谁"。
+  // 2026-10-27 23:12 起因：普通版会跳过全屏遮罩继续往下钻，
+  // 于是"验证通过"的按钮其实被盖住了，点了没反应 —— 无效点击的根因。
+  var L = window.frames[1].Laya, P = L.Point;
+  var SW = L.stage.width, SH = L.stage.height;
+  function vis(n){ return n && n.visible !== false && n.alpha !== 0; }
+  function 含(n, x, y){
+    try {
+      var w = n.width || 0, h = n.height || 0;
+      if (w <= 0 || h <= 0) return false;
+      var a = n.localToGlobal(new P(0,0)), b = n.localToGlobal(new P(w,h));
+      return x >= Math.min(a.x,b.x) && x <= Math.max(a.x,b.x) &&
+             y >= Math.min(a.y,b.y) && y <= Math.max(a.y,b.y);
+    } catch(e){ return false; }
+  }
+  function pick(n, x, y, d){
+    if (!n || d > 40 || !vis(n)) return null;
+    if (!含(n, x, y)) return null;
+    var ch = n._childs || n.children || [];
+    for (var i = ch.length - 1; i >= 0; i--){ var r = pick(ch[i], x, y, d+1); if (r) return r; }
+    return n;
+  }
+  var tops = L.stage._childs || L.stage.children || [];
+  var top = null, layer = -1;
+  for (var i = tops.length - 1; i >= 0; i--){
+    var r = pick(tops[i], sx, sy, 0);
+    if (r) { top = r; layer = i; break; }
+  }
+  if (!top) return JSON.stringify({hit: false});
+  var w = top.width || 0, h = top.height || 0;
+  var 遮挡 = (w >= SW * 0.9 && h >= SH * 0.9);      // 最上层是全屏容器 = 这个点被盖住
+  var info = {hit: true, layer: layer, 遮挡: 遮挡,
+              cls: ((top.constructor && top.constructor.name) || "?"),
+              t: (typeof top.text === "string" ? top.text : ""),
+              sk: "", w: Math.round(w), h: Math.round(h), ev: false};
+  try { info.sk = top.skin || ""; } catch(e){}
+  try { info.ev = !!((top._events && Object.keys(top._events).length) || top.clickHandler); } catch(e){}
+  return JSON.stringify(info);
+})
+"""
+
+
 def 查(g, sx, sy):
     raw = g.eval("(%s)(%d,%d)" % (JS.strip(), int(sx), int(sy)))
+    if not raw:
+        return {"hit": False, "err": "eval 返回空"}
+    return json.loads(raw)
+
+
+def 严查页面(g, cx, cy):
+    """严格查询：这个页面坐标上最上层是谁。遮挡=True 表示被盖住、点了不会有反应。"""
+    import 找字
+    sx = (cx - 找字.偏x) / 找字.缩放
+    sy = (cy - 找字.偏y) / 找字.缩放y
+    raw = g.eval("(%s)(%d,%d)" % (JS_严.strip(), int(sx), int(sy)))
     if not raw:
         return {"hit": False, "err": "eval 返回空"}
     return json.loads(raw)
