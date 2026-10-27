@@ -92,7 +92,8 @@ def 主(时长=1800, 波数=16):
             time.sleep(3)
     finally:
         g.close()
-        print("日常结束：%d 轮，%.1f 分钟" % (轮, (time.time() - t0) / 60))
+        print("日常结束：%d 轮，%.1f 分钟，禁点区拦截 %d 次"
+              % (轮, (time.time() - t0) / 60, g.拦截数))
 
 
 if __name__ == "__main__":

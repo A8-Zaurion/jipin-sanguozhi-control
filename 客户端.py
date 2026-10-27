@@ -38,11 +38,17 @@ def main():
             w.send_json({"id": seq, "method": m, "params": {}})
         log("已连接并发送 Runtime/Page/Log.enable")
 
-    try:
-        建连()
-    except Exception as e:
-        log("连接失败:", e)
-        return 1
+    # 服务可能比本脚本晚就绪（一键启动时两者同时拉起）→ 连不上就等，不退出
+    while True:
+        try:
+            建连()
+            break
+        except Exception as e:
+            if time.time() > deadline:
+                log("连接失败且已到时:", e)
+                return 1
+            log("62000 还没就绪，2 秒后重试（%s）" % str(e)[:60])
+            time.sleep(2.0)
 
     last_probe = 0
     连断次数 = 0

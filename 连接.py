@@ -34,6 +34,20 @@ class DegradeError(Exception):
     """连续 3 次失败，上层应降级 Computer Use"""
 
 
+# ============ 禁点区（像素实测，2026-10-27 16:xx 复核，别改成猜的数） ============
+# 地图底部「国家 xxx：…」聊天滚动条：实测物理 y 1290~1330 → CSS 645~665。
+#   ⚠ 历史上记的「600~640」是错的：那一段是任务条（CSS 622）和出征「出发」(CSS 616)，
+#     按旧数封会误杀正经按钮。以本节实测为准。
+聊天条禁区 = [(645, 668)]
+
+
+def 落禁区(y, 区间表):
+    for y0, y1 in 区间表 or ():
+        if y0 <= y <= y1:
+            return (y0, y1)
+    return None
+
+
 def 端口活着(port, timeout=1.0):
     try:
         s = socket.create_connection((HOST, port), timeout=timeout)
@@ -59,10 +73,29 @@ class Game:
         self.target = None
         self.frame_id = None
         self.fail_count = 0
+        # 禁点区：[(y0,y1), ...]，命中即丢弃点击（不入游戏）。
+        # 默认空，谁需要谁设（刷怪.py 扫图时设 聊天条禁区），避免误杀面板里的绿「领取」。
+        self.禁点区 = []
+        self.拦截数 = 0
+        self.拦截记录 = []
 
     def log(self, *a):
         if self.v:
             print("[连接]", *a)
+
+    def _过禁区(self, x, y, 允许禁区=False):
+        """返回 True=可以点；False=已在本地丢弃（并计数）"""
+        if 允许禁区 or not self.禁点区:
+            return True
+        段 = 落禁区(y, self.禁点区)
+        if 段 is None:
+            return True
+        self.拦截数 += 1
+        self.拦截记录.append((int(x), int(y), 段))
+        if len(self.拦截记录) <= 20:
+            print("[连接] ⛔ 拦截点击 (%d,%d) —— 落在禁点区 y %d~%d"
+                  % (x, y, 段[0], 段[1]), flush=True)
+        return False
 
     # ---------------- 通道探测 ----------------
     def 探测通道(self):
@@ -244,8 +277,10 @@ class Game:
             raise DegradeError("eval 连续失败 3 次（降级 Computer Use）")
         raise RuntimeError("eval 失败: %s" % last)
 
-    def tap(self, x, y, hold_ms=80, 后等=0.2):
+    def tap(self, x, y, hold_ms=80, 后等=0.2, 允许禁区=False):
         """Laya 只认 touch，不认 mouse（已实测）。后等=0 时由调用方自己测反应时间"""
+        if not self._过禁区(x, y, 允许禁区):
+            return False
         self._call("Input.dispatchTouchEvent",
                    {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
         time.sleep(hold_ms / 1000.0)
@@ -255,11 +290,15 @@ class Game:
             time.sleep(后等)
 
 
-    def 连点(self, 点列, hold_ms=28, 间隔_ms=70):
+    def 连点(self, 点列, hold_ms=28, 间隔_ms=70, 允许禁区=False):
         """流水连点：不等单条响应（帧直灌 TCP），只在收尾统一 drain。
-        比 tap() 省掉每次往返的读延迟。点列 = [(x,y), ...] 或 [(x,y,间隔ms), ...]"""
+        比 tap() 省掉每次往返的读延迟。点列 = [(x,y), ...] 或 [(x,y,间隔ms), ...]
+        返回实际发出的点击数（被禁点区丢弃的不算）。"""
         if not self.ws:
             raise ConnectionError("未连接")
+        点列 = [it for it in 点列 if self._过禁区(it[0], it[1], 允许禁区)]
+        if not 点列:
+            return 0
         ws = self.ws
         ids = []
         for item in 点列:
