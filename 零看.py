@@ -36,11 +36,9 @@ import 找按钮 as 找按钮模块
 
 
 def 取图(g, q=45):
+    """⚠ 不缩放，坐标按 物理÷2 换算（窗口尺寸每次都可能有几像素出入）"""
     raw = g.截图(fmt="jpeg", quality=q)
-    im = Image.open(io.BytesIO(raw)).convert("RGB")
-    if im.size != 标准尺寸:
-        im = im.resize(标准尺寸)
-    return np.asarray(im), raw
+    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")), raw
 
 
 def 亮度(a):

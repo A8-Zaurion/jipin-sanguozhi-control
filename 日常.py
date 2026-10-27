@@ -42,11 +42,9 @@ _连无效 = 0          # 同一支箭连续无效次数
 
 
 def 取图(g, q=72):
+    """⚠ 不缩放，坐标按 物理÷2 换算（见 刷怪.取图 的说明）"""
     raw = g.截图(fmt="jpeg", quality=q)
-    im = Image.open(io.BytesIO(raw)).convert("RGB")
-    if im.size != 标准:
-        im = im.resize(标准)
-    return np.asarray(im)
+    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"))
 
 
 def 一轮(g, 波数=16):
