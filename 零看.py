@@ -78,12 +78,27 @@ def 差异(a1, a2):
     return float((d > 14).mean() * 100)
 
 
+def 界面(a):
+    """用现有灰度指纹库认界面（0 token）"""
+    try:
+        import 界面库
+        r = 界面库.认(Image.fromarray(a))
+        名 = r[0]
+        分 = r[1]
+        if 名:
+            return "%s(%.2f)" % (名, 分)
+        return "未知(%.2f)" % 分
+    except Exception:
+        return "?"
+
+
 def 状态(a):
     """一行文字描述，不存图"""
     亮 = 亮度(a)
     点 = 红点(a)
     金 = 金按钮(a)
-    段 = ["亮%.0f%s" % (亮, "·弹窗" if 亮 < 弹窗暗度 else ""),
+    段 = [界面(a),
+          "亮%.0f%s" % (亮, "·弹窗" if 亮 < 弹窗暗度 else ""),
           "红点%d" % len(点)]
     if 点:
         段.append("".join("(%d,%d)" % (d["x"] // 2, d["y"] // 2) for d in 点[:4]))
