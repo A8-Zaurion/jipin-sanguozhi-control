@@ -49,14 +49,26 @@ JS = r"""
 """
 
 
-# 舞台设计尺寸 640×1089.73 → 画布 407×693（等比 0.6359）；画布在页面里顶部偏移 44（小程序标题栏）
-缩放 = 0.6359
-顶偏 = 44.5
+# 换算系数不再写死：用 标定.取几何() 从画布实测（scaleMode=showall，等比，画布铺满页面）
+缩放 = 0.6422
+缩放y = 0.6422
+偏x = 0.0
+偏y = 0.0
+
+
+def 自标定(g):
+    """每次开工前调一次：从当前画布/舞台实际尺寸算出换算系数。窗口怎么变都准。"""
+    global 缩放, 缩放y, 偏x, 偏y
+    import 标定
+    d = 标定.取几何(g)
+    sx, sy, ox, oy = 标定.算(d)
+    缩放, 缩放y, 偏x, 偏y = sx, sy, ox, oy
+    return (sx, sy, ox, oy)
 
 
 def 转(x, y):
     """Laya 舞台坐标 → 可点击的页面 CSS 坐标"""
-    return int(round(x * 缩放)), int(round(顶偏 + y * 缩放))
+    return int(round(偏x + x * 缩放)), int(round(偏y + y * 缩放y))
 
 
 def 找(g, 关键字):
@@ -72,6 +84,29 @@ def 找(g, 关键字):
         print("JS 报错:", d["err"])
         return []
     return d.get("hits", [])
+
+
+def 等(g, 关键字, 超时=5.0, 间隔=0.03):
+    """轮询直到出现含关键字的控件。替代固定 sleep：界面一变就往下走，快 10 倍以上。"""
+    import time as _t
+    起 = _t.time()
+    while _t.time() - 起 < 超时:
+        h = 找(g, 关键字)
+        if h:
+            return h
+        _t.sleep(间隔)
+    return []
+
+
+def 点(g, 关键字, 第几个=0, 等多久=5.0):
+    """找到就点，返回 True/False。点的是控件中心（按钮类控件中心就是可点区域）。"""
+    h = 等(g, 关键字, 等多久)
+    if not h or 第几个 >= len(h):
+        return False
+    t = h[第几个]
+    x, y = 转(t["x"] + t["w"] // 2, t["y"] + t["h"] // 2)
+    g.tap(x, y, hold_ms=60, 后等=0)
+    return (x, y)
 
 
 def 主():
