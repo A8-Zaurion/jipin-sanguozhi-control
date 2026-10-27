@@ -82,3 +82,36 @@ def 主(path=None, 最小宽=60, 最小高=24):
 if __name__ == "__main__":
     p = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].isdigit() else None
     主(p)
+
+
+def 引导框掩码(a):
+    """引导框的角括号是"接近白的高亮金"，用它能把金色屋顶/金币区分开。
+    2026-10-27 实测：官邸4.png 里只命中 4 个 36x36 的角括号，坐标 (179,265)/(229,265)/(179,302)/(229,302)。"""
+    R, G, B = a[:, :, 0].astype(np.int16), a[:, :, 1].astype(np.int16), a[:, :, 2].astype(np.int16)
+    return (R > 240) & (G > 215) & (B > 110) & (B < 180)
+
+
+def 找引导框(a):
+    """找游戏的"引导金框"（四角括号），返回中心 CSS (x, y) 或 None。
+
+    为什么以它为准：这是**游戏自己**标出来的"该点这里"，比我按坐标猜准得多。
+    已验证位置：官邸建筑本体、任务面板的「前往」、地图目标。
+    """
+    块 = []
+    for x0, y0, x1, y1, n in 连通块(引导框掩码(a), 缩=2, 最小点=8):
+        bw, bh = x1 - x0, y1 - y0
+        if not (14 <= bw <= 80 and 14 <= bh <= 80):
+            continue
+        if n / float(bw * bh) > 0.25:      # 角括号是细线，填充率低
+            continue
+        块.append((x0, y0, x1, y1, n))
+    if len(块) < 3:                        # 至少 3 个角才算框（有时一个角被遮）
+        return None
+    块.sort(key=lambda b: -b[4])
+    块 = 块[:4]
+    xs0 = min(b[0] for b in 块); ys0 = min(b[1] for b in 块)
+    xs1 = max(b[2] for b in 块); ys1 = max(b[3] for b in 块)
+    bw, bh = xs1 - xs0, ys1 - ys0
+    if not (80 <= bw <= 320 and 55 <= bh <= 220):
+        return None
+    return ((xs0 + xs1) // 4, (ys0 + ys1) // 4)

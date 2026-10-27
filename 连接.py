@@ -67,6 +67,11 @@ def _http_json(port, path, timeout=3.0):
 
 
 class Game:
+    # ===== 归一化坐标（左总 2026-10-27 16:48：窗口一变坐标就全废，改成按比例走）=====
+    # 所有脚本里写的 (x, y) 都是「基准视口」下的 CSS 坐标；真实点击按当前视口等比例缩放。
+    # 基准 = 2026-10-27 实测的 816×1476 物理 / 408×738 CSS。窗口怎么变都不再重标。
+    基准 = (408.0, 738.0)
+
     def __init__(self, port=None, verbose=True):
         self.v = verbose
         self.port = port
@@ -80,6 +85,17 @@ class Game:
         self.禁点区 = []
         self.拦截数 = 0
         self.拦截记录 = []
+        self.视口 = None          # 最近一次截图得到的 CSS 尺寸 (w, h)
+        self.归一 = True          # 关掉就按原始坐标点（排查用）
+
+    def 换算(self, x, y):
+        """基准坐标 → 当前视口坐标"""
+        if not self.归一 or not self.视口:
+            return x, y
+        sx = self.视口[0] / self.基准[0]
+        sy = self.视口[1] / self.基准[1]
+        return x * sx, y * sy
+
 
     def log(self, *a):
         if self.v:
@@ -281,9 +297,10 @@ class Game:
 
     def tap(self, x, y, hold_ms=80, 后等=0.2, 允许禁区=False):
         """Laya 只认 touch，不认 mouse（已实测）。后等=0 时由调用方自己测反应时间"""
-        x, y = int(x), int(y)          # numpy int64 不能进 json
-        if not self._过禁区(x, y, 允许禁区):
+        if not self._过禁区(x, y, 允许禁区):      # 禁区带是按基准坐标量的，先判再换算
             return False
+        x, y = self.换算(x, y)
+        x, y = int(x), int(y)                     # numpy int64 不能进 json
         self._call("Input.dispatchTouchEvent",
                    {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
         time.sleep(hold_ms / 1000.0)
@@ -299,8 +316,9 @@ class Game:
         返回实际发出的点击数（被禁点区丢弃的不算）。"""
         if not self.ws:
             raise ConnectionError("未连接")
-        点列 = [(int(it[0]), int(it[1])) + tuple(it[2:]) for it in 点列]
         点列 = [it for it in 点列 if self._过禁区(it[0], it[1], 允许禁区)]
+        点列 = [(int(self.换算(it[0], it[1])[0]), int(self.换算(it[0], it[1])[1]))
+                + tuple(it[2:]) for it in 点列]
         if not 点列:
             return 0
         ws = self.ws
@@ -347,6 +365,8 @@ class Game:
 
     def 拖拽(self, x1, y1, x2, y2, 步数=12, 每步=0.016, 后等=0.0):
         """地图拖拽：touchStart → 多点 touchMove → touchEnd"""
+        x1, y1 = self.换算(x1, y1)
+        x2, y2 = self.换算(x2, y2)
         self._call("Input.dispatchTouchEvent",
                    {"type": "touchStart", "touchPoints": [{"x": x1, "y": y1}]})
         for i in range(1, 步数 + 1):
@@ -384,7 +404,15 @@ class Game:
                 r = self._call("Page.captureScreenshot", params)
                 if "result" in r:
                     self.fail_count = 0
-                    return base64.b64decode(r["result"]["data"])
+                    raw = base64.b64decode(r["result"]["data"])
+                    try:
+                        from PIL import Image as _Im
+                        import io as _io
+                        with _Im.open(_io.BytesIO(raw)) as _im:
+                            self.视口 = (_im.size[0] / 2.0, _im.size[1] / 2.0)
+                    except Exception:
+                        pass
+                    return raw
                 last = r.get("error")
             except Exception as e:
                 last = e
