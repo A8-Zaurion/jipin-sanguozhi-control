@@ -163,15 +163,17 @@ JS_可点 = r"""
     var ch = node._childs || node.children;
     if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d+1);
   }
-  // 从最上层往下找，取第一个真的有可点内容的层（最后一层可能是遮罩/空层）
-  var 用 = -1;
+  // 每层各走一遍，取"可点数量最多"的层 = 当前真正的交互页面
+  // （只取最后一个会遇到遮罩层；只取第一个会遇到顶栏那 6 个 tab）
+  var 用 = -1, 最好 = -1, 备份 = null;
   if (!层.length) { walk(L.stage, 0); }
   else {
-    for (var j = 层.length - 1; j >= 0; j--){
+    for (var j = 0; j < 层.length; j++){
       out = []; n = 0;
       walk(tops[层[j]], 0);
-      if (out.length > 0){ 用 = 层[j]; break; }
+      if (out.length > 最好){ 最好 = out.length; 用 = 层[j]; 备份 = out; }
     }
+    if (备份){ out = 备份; n = 0; }
   }
   return JSON.stringify({n: n, 层: 层, 用: 用, hits: out});
 })
