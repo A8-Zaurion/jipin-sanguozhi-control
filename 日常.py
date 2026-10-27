@@ -1,116 +1,99 @@
 # -*- coding: utf-8 -*-
 """
-日常.py —— 一条命令跑完整个游戏循环（左总 2026-10-27 15:50）
+日常.py —— 一条命令把「每天能免费拿的」全部扫一遍
 
-循环顺序（每轮）：
-  1. 回世界地图
-  2. 有金标记（民情/野怪）→ 打
-  3. 清红点领奖（只进有红点的入口，只点绿「领取」）
-  4. 封地里有绿↑箭头 → 升建筑
-  5. 有经验书 → 升武将
-  6. 一行汇总
+2026-10-27 22:55 重写：彻底不用截图。
+上一版（15:50）靠"截图 + 灰度 + 金条检测"，慢且会看错；
+这一版只用今晚打通的三样东西，全部来自游戏内存：
 
-安全（写死）
-  ✘ 金色按钮不点（可能充值）→ 只有出征流程里的「出发/进攻」允许点
-  ✘ 地图底部聊天条（y 600~640）不点
-  ✘ 战斗里只点「下一战」(372,673)，聊天图标紧邻，不碰
-  ✘ 认不出界面 → 只点返回
+    一键.扫屏(g)   42ms 列出屏幕上所有真实控件（文字/图标/自绘按钮）
+    一键.做/做完   一条命令一个动作（内含 hitTest 校准落点）
+    安全.危险(g)   充值/支付页拒绝一切点击并自动退出
+
+流程
+  1. 回主城
+  2. 打开任务 → 6 条任务线逐个进去，把「领取」点光
+  3. 主城里收资源气泡（paopao01/02/03）
+  4. 输出每步耗时与收获
 
 用法
-  python 日常.py 1800          # 跑 30 分钟
-  python 日常.py 600 1         # 10 分钟，每场只打 1 波（试跑）
+  python 日常.py
 """
-import io
-import sys
 import time
 
-import numpy as np
-from PIL import Image
+import 连接
+import 一键
+import 页面
+import 安全
+import 图标
 
-from 连接 import Game
-import 找标记 as 标记模块
-import 刷怪 as 刷怪模块
-import 清红点 as 清红点模块
-import 找升级 as 升级模块
-
-世界 = (41, 712)
-封地 = (41, 712)
-标准 = (804, 1464)
-
-_上支箭 = None       # 上一轮点的绿箭头坐标（跨轮保持，用来发现"点了没反应"）
-_连无效 = 0          # 同一支箭连续无效次数
+标签 = [("政务", 34, 142), ("日常任务", 103, 142), ("英雄培养", 172, 142),
+        ("封地建设", 241, 142), ("沙场点兵", 310, 142), ("加官进爵", 379, 142)]
 
 
-def 取图(g, q=72):
-    """⚠ 不缩放，坐标按 物理÷2 换算（见 刷怪.取图 的说明）"""
-    raw = g.截图(fmt="jpeg", quality=q)
-    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"))
+def 回主城(g, 最多=6):
+    """以「任务图标存在」为准 —— 页面.认 会把英雄搜索页也判成主城，靠它不可靠。"""
+    import 找字
+    for _ in range(最多):
+        if 找字.找(g, "任务", 上限=1):
+            return True
+        一键.做(g, "返回", 校验=False)
+    return bool(找字.找(g, "任务", 上限=1))
 
 
-def 一轮(g, 波数=16):
-    录 = []
-    # 1) 有怪就打
-    a = 取图(g)
-    标 = 刷怪模块.找标记(a)
-    if 标:
-        r = 刷怪模块.打一场(g, 波数)
-        录.append("打怪:" + r)
-    else:
-        录.append("打怪:无标记")
-    # 2) 清红点领奖
-    try:
-        结果 = 清红点模块.一遍(g)
-        领 = sum(v for k, v in 结果.items() if not k.startswith("_"))
-        录.append("领奖:%d" % 领)
-    except Exception as e:
-        录.append("领奖:异常(%s)" % str(e)[:20])
-    # 3) 有绿箭头就升建筑（只在无弹窗时；同一点连续无效 3 次就停手）
-    try:
-        a = 取图(g)
-        if 刷怪模块.弹窗度(a) >= 1.6:
-            录.append("升建筑:有面板先退出")
-            g.tap(31, 131, hold_ms=50, 后等=1.2)
-        else:
-            箭 = 升级模块.找箭头(a)
-            if not 箭:
-                录.append("升建筑:无绿箭头")
-            else:
-                x, y = int(箭[0]["css"][0]), int(箭[0]["css"][1])
-                global _上支箭, _连无效
-                if (x, y) == _上支箭:
-                    _连无效 += 1
-                else:
-                    _上支箭, _连无效 = (x, y), 1
-                if _连无效 >= 3:
-                    录.append("升建筑:同点(%d,%d)连续无效,停手" % (x, y))
-                else:
-                    g.连点([(x, y, 1600)], hold_ms=26, 间隔_ms=45)
-                    录.append("升建筑:点箭头(%d,%d)" % (x, y))
-    except Exception as e:
-        录.append("升建筑:异常(%s)" % str(e)[:20])
-    return " | ".join(录)
+def 清弹窗(g):
+    for pt in [(212, 300), (212, 250), (212, 700)]:
+        g.tap(pt[0], pt[1], hold_ms=60, 后等=0)
+        time.sleep(0.25)
 
 
-def 主(时长=1800, 波数=16):
-    global _上支箭, _连无效
-    _上支箭, _连无效 = None, 0
-    g = Game(verbose=False)
+def 主():
+    g = 连接.Game(verbose=False)
     g.port = 62000
     g.connect()
-    t0 = time.time()
-    轮 = 0
+    总 = 0
     try:
-        while time.time() - t0 < 时长:
-            轮 += 1
-            r = 一轮(g, 波数)
-            print("[%s] 第%d轮 %s" % (time.strftime("%H:%M:%S"), 轮, r), flush=True)
-            time.sleep(3)
+        一键.装(g)
+        t0 = time.time()
+        print("起点：%s" % 页面.认(g)[0], flush=True)
+
+        回主城(g)
+        print("回主城：%s (%.1fs)" % (页面.认(g)[0], time.time() - t0), flush=True)
+
+        # 打开任务面板：先按名字点，失败就用实测过的兜底坐标
+        if not 一键.做(g, "任务", 校验=False):
+            g.tap(59, 665, hold_ms=140, 后等=0)
+        time.sleep(1.4)
+        if 页面.认(g)[0] == "主城或地图":
+            g.tap(59, 665, hold_ms=140, 后等=0)
+            time.sleep(1.4)
+        print("任务面板：%s" % 页面.认(g)[0], flush=True)
+
+        for 名, tx, ty in 标签:
+            if 安全.危险(g):
+                print("  ⛔ 危险页，退出", flush=True)
+                安全.退出(g)
+                break
+            g.tap(tx, ty, hold_ms=100, 后等=0)
+            time.sleep(1.2)
+            n = 一键.做完(g, "领取", 最多=5)
+            总 += n
+            print("  %-5s 领 %d 个  (%.1fs)" % (名, n, time.time() - t0), flush=True)
+
+        回主城(g)
+        收 = 0
+        for sk, cx, cy in 图标.查(g, "资源气泡"):
+            g.tap(cx, cy, hold_ms=110, 后等=0)
+            time.sleep(1.0)
+            清弹窗(g)
+            收 += 1
+        print("收资源气泡 %d 处" % 收, flush=True)
+
+        print("\n合计：领奖 %d 个、资源 %d 处，总耗时 %.1fs（0 次截图）"
+              % (总, 收, time.time() - t0))
     finally:
         g.close()
-        print("日常结束：%d 轮，%.1f 分钟，禁点区拦截 %d 次"
-              % (轮, (time.time() - t0) / 60, g.拦截数))
 
 
 if __name__ == "__main__":
-    主(int(sys.argv[1]) if len(sys.argv) > 1 else 1800,
-       int(sys.argv[2]) if len(sys.argv) > 2 else 16)
+    主()
