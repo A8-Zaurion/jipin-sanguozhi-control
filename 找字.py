@@ -65,6 +65,8 @@ def 自标定(g):
     缩放, 缩放y, 偏x, 偏y = sx, sy, ox, oy
     cr = d["canvasRect"]
     g.视口 = (cr["w"], cr["h"])          # 视口过滤要用，标定时顺手设上
+    # 关键：找字 返回的已经是"当前页 CSS 坐标"，必须让 tap 不再二次缩放
+    g.基准 = (cr["w"], cr["h"])
     return (sx, sy, ox, oy)
 
 
