@@ -5,4 +5,5 @@ export interface WmpfProcessInfo {
 
 export interface IPlatform {
     findWmpfProcess(): Promise<WmpfProcessInfo>;
+    findAllWmpfProcesses?(): Promise<WmpfProcessInfo[]>;
 }

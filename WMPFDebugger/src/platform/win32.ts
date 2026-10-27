@@ -48,4 +48,32 @@ export class WindowsPlatform implements IPlatform {
         }
         return { pid: Number(wmpfPid), version: wmpfVersion }
     }
+
+    /** 找出所有 父进程=Weixin.exe 的 WeChatAppEx.exe（浏览器主进程），一次全注入 */
+    async findAllWmpfProcesses(): Promise<WmpfProcessInfo[]> {
+        const localDevice = await frida.getLocalDevice();
+        const processes = await localDevice.enumerateProcesses({
+            scope: frida.Scope.Metadata,
+        });
+        const weixinPids = new Set(
+            processes
+                .filter((p) => /^Weixin/i.test(p.name))
+                .map((p) => p.pid),
+        );
+        const out: WmpfProcessInfo[] = [];
+        for (const p of processes) {
+            if (!/^WeChatAppEx\.exe$/i.test(p.name)) continue;
+            const ppid = p.parameters.ppid !== undefined
+                ? Number(p.parameters.ppid) : 0;
+            if (!weixinPids.has(ppid)) continue;
+            const argv = (p.parameters.argv as string[]) || [];
+            const flue = argv.find((e) => e.startsWith("--flue-runtime-dir"));
+            const pathStr = flue || (p.parameters.path as string) || "";
+            const m = pathStr.match(/\d+/g);
+            const version = m ? Number(m.pop()) : 0;
+            if (!version) continue;
+            out.push({ pid: p.pid, version });
+        }
+        return out;
+    }
 }

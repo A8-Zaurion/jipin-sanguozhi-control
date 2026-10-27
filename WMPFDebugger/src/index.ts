@@ -215,14 +215,12 @@ const autoDetectConfig = async (
     }
 };
 
-const fridaServer = async (options: CliOptions, logger: Logger): Promise<frida.Session> => {
+const fridaServer = async (
+    options: CliOptions,
+    logger: Logger,
+): Promise<frida.Session | null> => {
     const localDevice = await frida.getLocalDevice();
-    const { pid: wmpfPid, version: wmpfVersion } = await platform.findWmpfProcess()
 
-    // attach to process
-    const session = await localDevice.attach(wmpfPid);
-
-    // find hook script
     const projectRoot = path.join(
         path.dirname(
             (require.main && require.main.filename) ||
@@ -239,52 +237,85 @@ const fridaServer = async (options: CliOptions, logger: Logger): Promise<frida.S
     } catch (e) {
         throw new Error("[frida] hook script not found");
     }
-
-    let configContent: string | null = null;
-    if (options.autoDetect) {
-        logger.info(`[frida] auto-detecting hook offsets...`);
-        const config = await autoDetectConfig(session, projectRoot, wmpfVersion);
-        configContent = JSON.stringify(config);
-        logger.info(`[frida] detected hook offsets: ${configContent}`);
-    } else {
-        try {
-            configContent = (
-                await promises.readFile(
-                    path.join(
-                        projectRoot,
-                        `frida/config/${process.platform}`,
-                        `addresses.${wmpfVersion}.json`,
-                    ),
-                )
-            ).toString();
-            configContent = JSON.stringify(JSON.parse(configContent));
-        } catch (e) {
-            throw new Error(`[frida] version config not found: ${wmpfVersion}`);
-        }
-    }
-
-    if (scriptContent === null || configContent === null) {
+    if (scriptContent === null) {
         throw new Error("[frida] unable to find hook script");
     }
+    const hookBody: string = scriptContent;
 
-    // load script
-    const script = await session.createScript(
-        scriptContent.replace("@@CONFIG@@", configContent),
-    );
-    script.message.connect((message: frida.Message) => {
-        if (message.type === "error") {
-            logger.error("[frida client]", message);
+    let firstSession: frida.Session | null = null;
+    const injected = new Set<number>();
+
+    const injectOne = async (t: { pid: number; version: number }) => {
+        let cfg: string;
+        try {
+            cfg = JSON.stringify(
+                JSON.parse(
+                    (
+                        await promises.readFile(
+                            path.join(
+                                projectRoot,
+                                `frida/config/${process.platform}`,
+                                `addresses.${t.version}.json`,
+                            ),
+                        )
+                    ).toString(),
+                ),
+            );
+        } catch (e) {
+            logger.info(
+                `[frida] 没有 ${t.version} 的偏移缓存，跳过 pid ${t.pid}`,
+            );
+            return null;
+        }
+        const session = await localDevice.attach(t.pid);
+        const script = await session.createScript(
+            hookBody.replace("@@CONFIG@@", cfg),
+        );
+        script.message.connect((message: frida.Message) => {
+            if (message.type === "error") {
+                logger.error("[frida client]", message);
+                return;
+            }
+            logger.frida_debug("[frida client]", message.payload);
+        });
+        await script.load();
+        logger.info(`[frida] script loaded, WMPF version: ${t.version}, pid: ${t.pid}`);
+        return session;
+    };
+
+    // 扫描一轮：把所有微信浏览器进程都注入（新出现的也补上）
+    const sweep = async () => {
+        if (!platform.findAllWmpfProcesses) return;
+        let list: { pid: number; version: number }[] = [];
+        try {
+            list = await platform.findAllWmpfProcesses();
+        } catch (e) {
             return;
         }
+        for (const t of list) {
+            if (injected.has(t.pid)) continue;
+            injected.add(t.pid);
+            try {
+                const sess = await injectOne(t);
+                if (sess && firstSession === null) firstSession = sess;
+            } catch (e) {
+                logger.info(`[frida] 注入 pid ${t.pid} 失败: ${e}`);
+            }
+        }
+    };
 
-        logger.frida_debug("[frida client]", message.payload);
-    });
-    await script.load();
+    await sweep();
     logger.info(
-        `[frida] script loaded, WMPF version: ${wmpfVersion}, pid: ${wmpfPid}`,
+        `[frida] 已注入 ${injected.size} 个浏览器进程（常驻跟进中，每 0.6s 扫描）`,
     );
-    logger.info(`[frida] you can now open any miniapps`);
-    return session;
+
+    const timer = setInterval(() => {
+        void sweep();
+    }, 600);
+    if (typeof (timer as any).unref === "function") {
+        (timer as any).unref();
+    }
+    return firstSession;
 };
 
 const main = async () => {
@@ -298,7 +329,7 @@ const main = async () => {
         logger.info("[server] shutting down...");
         debugWss.close();
         proxyWss.close();
-        await fridaSession.detach();
+        if (fridaSession) { await fridaSession.detach(); }
         process.exit(0);
     });
 };
