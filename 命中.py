@@ -59,6 +59,11 @@ JS = r"""
               sk: "", w: Math.round(hit.width || 0), h: Math.round(hit.height || 0), ev: false};
   try { info.sk = hit.skin || ""; } catch(e){}
   try { info.ev = !!((hit._events && Object.keys(hit._events).length) || hit.clickHandler); } catch(e){}
+  try {
+    var a2 = hit.localToGlobal(new P(0,0));
+    info.x0 = a2.x; info.y0 = a2.y;
+    info.x1 = a2.x + (hit.width||0); info.y1 = a2.y + (hit.height||0);
+  } catch(e){}
   return JSON.stringify(info);
 })
 """

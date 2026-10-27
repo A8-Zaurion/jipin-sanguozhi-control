@@ -269,3 +269,94 @@ def 扫屏(g, 步=24):
         出.append({"名": h["t"] or h["lb"] or h["sk"] or "-", "类": h["cls"], "皮肤": h["sk"],
                    "点": (cx, cy), "尺寸": (int(h["w"]), int(h["h"]))})
     return 出
+
+
+def 做(g, 名, 序=0, 等=1.2, 校验=True):
+    """一条命令完成一个动作：扫屏 → 按名字找 → 点 → 校验。
+
+    这是"不用看图点东西"的最小单元，全部基于 扫屏/hitTest，不截图。
+    返回 (成功?, 点到的控件 或 None)
+
+    例子
+        一键.做(g, "返回")          # 点返回
+        一键.做(g, "领取")          # 点第一个「领取」
+        一键.做(g, "前往")          # 点第一个「前往」
+    """
+    import time
+    import 页面
+    前页 = 页面.认(g)[0] if 校验 else None
+    hs = 找控件(g, 名)
+    if 序 >= len(hs):
+        return (False, None)
+    h = hs[序]
+    x, y = h["点"]
+    # 校准：文字标签的位置常常不在按钮可点区上，先用 hitTest 问"这个点上是谁"，
+    # 是目标就用命中节点的真实中心点（2026-10-27 22:45 修：点「任务」无反应就是这个问题）
+    try:
+        import 命中
+        r = 命中.查页面(g, x, y)
+        if r.get("hit") and ("x0" in r):
+            名命中 = (r.get("t") or "") + (r.get("sk") or "")
+            if (名 in 名命中) or (名命中 == "" and r.get("ev")):
+                import 找字
+                x, y = 找字.转((r["x0"] + r["x1"]) / 2.0, (r["y0"] + r["y1"]) / 2.0)
+    except Exception:
+        pass
+    g.tap(x, y, hold_ms=120, 后等=0)
+    if not 校验:
+        time.sleep(等)
+        return (True, h)
+    time.sleep(等)
+    后页 = 页面.认(g)[0]
+    仍 = 找控件(g, 名)
+    if 后页 != 前页 or len(仍) < len(hs):
+        return (True, h)
+    return (False, h)
+
+
+def 找控件(g, 名):
+    """按名字找控件：先字面匹配（text/label/skin），再查图标词典（"返回"→ btn_back）"""
+    hs = 扫屏(g)
+    命 = [h for h in hs if 名 in h["名"] or 名 in (h.get("皮肤") or "")]
+    if 命:
+        return 命
+    try:
+        import 图标
+        # 兜底一：扫屏结果里的 skin 做词典匹配
+        d = 图标._读词典()
+        皮肤词 = [k for k, v in d.items() if v == 名 or 名 in v]
+        二 = [h for h in hs if any(k in (h.get("皮肤") or "").lower() for k in 皮肤词)]
+        if 二:
+            return 二
+        # 兜底二：直接按 skin 找节点（扫屏没覆盖到时用这个，比如被遮罩挡住的小图标）
+        三 = [{"名": sk, "皮肤": sk, "点": (x, y), "尺寸": (0, 0), "类": ""}
+              for sk, x, y in 图标.查(g, 名)]
+        if 三:
+            return 三
+    except Exception:
+        pass
+    # 兜底三：文字树（扫屏步长 24 会漏掉小图标，文字树不看尺寸）
+    try:
+        import 找字
+        return [{"名": t["text"], "皮肤": "", "点": 找字.中心(t), "尺寸": (0, 0), "类": "text"}
+                for t in 找字.找(g, 名, 上限=8)]
+    except Exception:
+        return []
+
+
+def 做完(g, 名, 最多=6, 等=1.1):
+    """反复点同一个名字，直到它消失（比如「领取」一口气领完）。返回点了几次"""
+    import time
+    次 = 0
+    for _ in range(最多):
+        hs = 找控件(g, 名)
+        if not hs:
+            break
+        h = hs[0]
+        g.tap(h["点"][0], h["点"][1], hold_ms=110, 后等=0)
+        time.sleep(等)
+        for pt in [(212, 300), (212, 250), (212, 700)]:
+            g.tap(pt[0], pt[1], hold_ms=60, 后等=0)
+            time.sleep(0.25)
+        次 += 1
+    return 次
