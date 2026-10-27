@@ -873,3 +873,6 @@ CDP 通道不稳定的根源是 **frida attach 到容器进程，容器会重建
 tap=dispatchTouchEvent、截图、失败重试+降级计数）。
 坑：shell 有 HTTP_PROXY=127.0.0.1:51200，urllib 会把 127.0.0.1 请求转给代理返回 502，
 必须用 `ProxyHandler({})` 强制绕过。WS 直连 socket 不受代理影响。
+启动器：`启动Chrome.bat`（双击运行，agent 不跑）。Chrome 155 起**默认配置目录开调试端口会被忽略**，
+必须 `--user-data-dir` 独立目录（`Chrome调试配置/`，已 gitignore）+ `--remote-allow-origins=*`。
+`GAME_URL` 留空 → 首次手工打开游戏页，靠 `--restore-last-session` 后续自动恢复。
