@@ -135,18 +135,27 @@ const handleOnLoadStart = (a1, config) => {
     // 1260: from frequently used
     // 1302: from services
     // 1308: minigame?
-    const sceneNumberArray = [
-        1000, 1001, 1005, 1007, 1008, 1011, 1012, 1023, 1027, 1035, 1037, 1053, 1074, 1101,
-        1145, 1178, 1256, 1260, 1302, 1308,
-    ];
+    // ★ 2026-10-27 收窄策略：只处理游戏自己的场景。
+    // 1400 = 微信游戏入口（游戏真实启动场景）；1101 = 被改写后的重载场景。
+    // 其它 applet 一概不碰，避免连带把游戏搞崩。
+    const HOOK_SCENES = [1400, 1101];
     const sceneVal = miniappScenePtr.readInt();
     send(`[hook] scene = ${sceneVal}`);
-    if (!sceneNumberArray.includes(sceneVal)) {
-        send("[hook] scene 不在白名单，跳过");
+
+    if (!HOOK_SCENES.includes(sceneVal)) {
+        send("[hook] scene 非游戏场景，跳过（不碰其它小程序）");
         return;
     }
-    send("[hook] hook scene condition -> 1101");
-    miniappScenePtr.writeInt(1101);
+
+    // scene 必须改写：实测不改写微信根本不建调试连接。
+    // 但只允许改写一次（每个进程），防止 1400->1101->重载->再改写 的死循环。
+    if (sceneVal === 1400 && !globalThis.__sceneRewritten) {
+        globalThis.__sceneRewritten = true;
+        send("[hook] scene 1400 -> 1101（本进程仅一次）");
+        miniappScenePtr.writeInt(1101);
+    } else {
+        send(`[hook] 保留 scene = ${sceneVal}`);
+    }
 
     if (config.SceneOffsets) {
         // legacy path, we are done here

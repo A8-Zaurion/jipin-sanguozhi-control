@@ -166,6 +166,22 @@ class Game:
         if not self.port:
             self.port, kind = self.探测通道()
             self.log("通道: %s (port %d)" % (kind, self.port))
+
+        # WMPF 62000 是裸管道：无需 Target.attachToTarget，命令直接发（不带 sessionId）
+        if self.port == PORT_WMPF:
+            self.ws = self._ws_to(self.port)
+            self.session = None
+            self.target = {"id": "miniapp", "url": "wechat-miniapp", "type": "page"}
+            # 握手：DevTools 打开时先发这几条
+            for m in ("Runtime.enable", "Page.enable", "Log.enable"):
+                try:
+                    self._call(m, timeout=6.0)
+                except Exception as e:
+                    self.log("握手 %s 失败: %s" % (m, e))
+            self.fail_count = 0
+            self.log("已连接 WMPF 直连模式（无 session）")
+            return self
+
         targets = self.枚举目标()
         if not targets:
             raise ConnectionError("端口通但无 target（小程序/游戏没加载？）")
