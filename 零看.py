@@ -47,6 +47,17 @@ def 亮度(a):
     return float(a.mean())
 
 
+def 弹窗度(a):
+    """四角均值 / 全图均值。
+    实测：弹窗=2.01（中间亮、背景压暗），无弹窗=1.20 → 阈值 1.6 极稳。"""
+    g = np.asarray(Image.fromarray(a).convert("L").resize((100, 182)),
+                   dtype=np.float32)
+    块 = [g[:14, :20], g[:14, -20:], g[-14:, :20], g[-14:, -20:]]
+    四 = float(np.mean([b.mean() for b in 块]))
+    全 = float(g.mean())
+    return 四 / 全 if 全 > 1e-6 else 0.0
+
+
 def 红点(a):
     try:
         return 红点模块.找(a)
@@ -97,8 +108,10 @@ def 状态(a):
     亮 = 亮度(a)
     点 = 红点(a)
     金 = 金按钮(a)
+    度 = 弹窗度(a)
     段 = [界面(a),
-          "亮%.0f%s" % (亮, "·弹窗" if 亮 < 弹窗暗度 else ""),
+          "亮%.0f" % 亮,
+          "弹窗%.2f%s" % (度, "✅" if 度 > 1.6 else ""),
           "红点%d" % len(点)]
     if 点:
         段.append("".join("(%d,%d)" % (d["x"] // 2, d["y"] // 2) for d in 点[:4]))
