@@ -29,6 +29,8 @@ from PIL import Image
 
 库文件 = "记忆/界面库.jsonl"
 屏蔽文件 = "记忆/屏蔽坐标.jsonl"
+尝试文件 = "记忆/探索尝试.jsonl"      # 记"这屏探过了，结果如何"，避免重复探索同一屏
+参数文件 = "记忆/V2参数.json"
 日志文件 = "记忆/V2运行.jsonl"
 命中阈值 = 0.96
 连续未识别上限 = 2
@@ -167,6 +169,16 @@ def 主跑(轮数=60):
         if 连未 < 连续未识别上限:
             统计["跳过"] += 1
             continue
+        尝试 = 载(尝试文件)
+        已探过 = False
+        if 尝试:
+            T = np.asarray([r["v256"] for r in 尝试], dtype=np.float32)
+            最近 = float(np.max(T @ np.asarray(v, dtype=np.float32)))
+            已探过 = 最近 >= 命中阈值
+        if 已探过:
+            统计["跳过"] += 1
+            time.sleep(0.05)
+            continue
         候选 = 提示.找提示(np.asarray(im), 含禁区=False)
         候选 = [d for d in 候选 if not 在禁区(d["x"], d["y"])
                 and (d["x"], d["y"]) not in 屏蔽]
@@ -177,11 +189,33 @@ def 主跑(轮数=60):
         连未 = 0
         d = 候选[0]
         x, y = d["x"], d["y"]
-        g.tap(x, y, hold_ms=按住ms, 后等=等待秒)
+        g.tap(x, y, hold_ms=按住ms, 后等=等待秒 + 0.15)
+        im2 = 取图(g)
+        ch = 变化(im, im2)
+        有效 = ch >= 变化阈值
+        尝试 = 载(尝试文件)
         新名 = "自动_%s_%d" % (d["类型"], int(time.time() * 1000) % 100000)
-        库.append({"名": 新名, "v256": v, "v64": 投影64(im),
-                   "x": x, "y": y, "动作": d["类型"], "次数": 1})
-        存(库文件, 库)
+        if 有效:
+            # 去重：已有高分条目就不重复入库，只累加次数
+            旧, 旧分 = 匹配(库, v)
+            if 旧 and 旧分 >= 命中阈值:
+                旧["次数"] = 旧.get("次数", 1) + 1
+                旧["hits"] = 旧.get("hits", 0) + 1
+            else:
+                库.append({"名": 新名, "v256": v, "v64": 投影64(im),
+                           "x": x, "y": y, "动作": d["类型"], "次数": 1,
+                           "hits": 1, "misses": 0})
+            存(库文件, 库)
+            尝试.append({"t": time.strftime("%H:%M:%S"), "v256": v,
+                         "结果": "有效", "点": [x, y], "变化": round(ch, 1)})
+        else:
+            # 探索失败：记进"尝试"，同屏不再重复探索；坐标进屏蔽
+            屏蔽.append({"x": x, "y": y})
+            存(屏蔽文件, 屏蔽)
+            尝试.append({"t": time.strftime("%H:%M:%S"), "v256": v,
+                         "结果": "无效", "点": [x, y], "变化": round(ch, 1)})
+        尝试 = 尝试[-200:]
+        存(尝试文件, 尝试)
         统计["探索"] += 1
         with open(日志文件, "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%H:%M:%S"), "模式": "探索",
