@@ -71,7 +71,15 @@ def 升到(g, 目标=5, 最多=12, 等=1.9):
             continue
         钮 = 绿钮(a)
         if not 钮:
-            break
+            # 没有绿钮 = 有升级正在队列里跑（面板上只剩金色"N秒"加速）。
+            # 实测升级只要 5 秒，等它跑完绿钮就会回来，**不花元宝加速**。
+            if 点金关弹窗(g) is False:
+                pass
+            time.sleep(6)
+            a2 = 刷怪.取图(g)
+            if not 绿钮(a2):
+                break
+            continue
         x, y, _ = 钮[0]
         g.tap(x, y, hold_ms=150, 后等=等)
         次 += 1
@@ -90,7 +98,7 @@ def 主(建筑="锯木厂", 目标=5):
             print("回不到世界地图")
             return 1
         # 进封地 → 官邸 → 升级面板
-        g.tap(41, 703, hold_ms=120, 后等=2.0)          # 底栏第一个：封地/世界
+        到封地(g)
         # 官邸本体：优先用游戏自己的引导框定位，找不到再退回实测坐标
         import 找按钮
         a0 = 刷怪.取图(g)
@@ -120,6 +128,18 @@ def 主(建筑="锯木厂", 目标=5):
     finally:
         g.close()
     return 0
+
+
+def 到封地(g, 最多=4):
+    """确保人在封地。判据：封地亮度 > 95（世界地图 ~88-91），且没有底部聊天条。"""
+    for i in range(最多):
+        a = 刷怪.取图(g)
+        亮 = float(a.mean())
+        if 亮 > 95 and not 刷怪.找聊天条(a):
+            print("  已在封地（亮 %.1f）" % 亮, flush=True)
+            return True
+        g.tap(41, 703, hold_ms=120, 后等=2.0)
+    return False
 
 
 def _蓝钮(a):
