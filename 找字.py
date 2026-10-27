@@ -44,7 +44,7 @@ JS = r"""
   try {
     walk(L.stage, 0);
   } catch(e){ return JSON.stringify({err: String(e)}); }
-  return JSON.stringify({n: n, hits: out.slice(0, 20)});
+  return JSON.stringify({n: n, hits: out.slice(0, LIMIT)});
 })
 """
 
@@ -71,8 +71,9 @@ def 转(x, y):
     return int(round(偏x + x * 缩放)), int(round(偏y + y * 缩放y))
 
 
-def 找(g, 关键字):
-    js = "(%s)(%s)" % (JS.strip(), json.dumps(关键字, ensure_ascii=False))
+def 找(g, 关键字, 上限=20):
+    js = "(%s)(%s)" % (JS.strip().replace("LIMIT", str(上限)),
+                       json.dumps(关键字, ensure_ascii=False))
     raw = g.eval(js)
     if not raw:
         return []
@@ -99,8 +100,9 @@ def 等(g, 关键字, 超时=5.0, 间隔=0.03):
 
 
 def 文本快照(g):
-    """当前界面上所有可见文字的集合 —— 用它当"界面指纹"，比截图快 18 倍。"""
-    return frozenset(x["text"] for x in 找(g, ""))
+    """当前界面上所有可见非空文字的集合 —— 当界面指纹用（5ms，比截图快 18 倍）。
+    ⚠ 必须用大上限：默认只取前 20 个节点，排在前面的多是空文字控件，会漏掉真正的标签。"""
+    return frozenset(x["text"] for x in 找(g, "", 上限=3000) if x["text"].strip())
 
 
 def 点(g, 关键字, 第几个=0, 等多久=5.0, 确认=True, 位移=(0, -18, 18, -32)):
