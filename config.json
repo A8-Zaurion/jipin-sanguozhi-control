@@ -17,14 +17,14 @@
       "note": "已弃用，保留备用"
     },
     "viewport": {
-      "cssW": 397,
-      "cssH": 727,
+      "cssW": 404,
+      "cssH": 734,
       "dpr": 2,
-      "originX": 12,
-      "originY": -1,
-      "canvas": "layaCanvas 792x1364 物理",
+      "originX": 13,
+      "originY": 0,
+      "canvas": "页面 808x1468 物理（含小程序标题栏），窗口 834x1480 @(1024,112)",
       "convert": "cssX=(物理x-originX)/dpr ; cssY=(物理y-originY)/dpr",
-      "note": "窗口变化后必须重标；当前窗口 820x1466 @(1030,120)"
+      "note": "2026-10-27 15:0x 重标：窗口抓图 vs CDP图 模板匹配，最佳偏移(13,0) diff=2.41"
     }
   },
   "rules": {

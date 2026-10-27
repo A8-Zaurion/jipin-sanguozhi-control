@@ -37,6 +37,9 @@ import 找升级 as 升级模块
 封地 = (41, 712)
 标准 = (804, 1464)
 
+_上支箭 = None       # 上一轮点的绿箭头坐标（跨轮保持，用来发现"点了没反应"）
+_连无效 = 0          # 同一支箭连续无效次数
+
 
 def 取图(g, q=72):
     raw = g.截图(fmt="jpeg", quality=q)
@@ -63,22 +66,36 @@ def 一轮(g, 波数=16):
         录.append("领奖:%d" % 领)
     except Exception as e:
         录.append("领奖:异常(%s)" % str(e)[:20])
-    # 3) 有绿箭头就升建筑
+    # 3) 有绿箭头就升建筑（只在无弹窗时；同一点连续无效 3 次就停手）
     try:
         a = 取图(g)
-        箭 = 升级模块.找箭头(a)
-        if 箭:
-            x, y = int(箭[0]["css"][0]), int(箭[0]["css"][1])
-            g.连点([(x, y, 1600)], hold_ms=26, 间隔_ms=45)
-            录.append("升建筑:点箭头(%d,%d)" % (x, y))
+        if 刷怪模块.弹窗度(a) >= 1.6:
+            录.append("升建筑:有面板先退出")
+            g.tap(31, 131, hold_ms=50, 后等=1.2)
         else:
-            录.append("升建筑:无绿箭头")
+            箭 = 升级模块.找箭头(a)
+            if not 箭:
+                录.append("升建筑:无绿箭头")
+            else:
+                x, y = int(箭[0]["css"][0]), int(箭[0]["css"][1])
+                global _上支箭, _连无效
+                if (x, y) == _上支箭:
+                    _连无效 += 1
+                else:
+                    _上支箭, _连无效 = (x, y), 1
+                if _连无效 >= 3:
+                    录.append("升建筑:同点(%d,%d)连续无效,停手" % (x, y))
+                else:
+                    g.连点([(x, y, 1600)], hold_ms=26, 间隔_ms=45)
+                    录.append("升建筑:点箭头(%d,%d)" % (x, y))
     except Exception as e:
         录.append("升建筑:异常(%s)" % str(e)[:20])
     return " | ".join(录)
 
 
 def 主(时长=1800, 波数=16):
+    global _上支箭, _连无效
+    _上支箭, _连无效 = None, 0
     g = Game(verbose=False)
     g.port = 62000
     g.connect()
