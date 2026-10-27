@@ -244,14 +244,31 @@ class Game:
             raise DegradeError("eval 连续失败 3 次（降级 Computer Use）")
         raise RuntimeError("eval 失败: %s" % last)
 
-    def tap(self, x, y, hold_ms=80):
-        """Laya 只认 touch，不认 mouse（已实测）"""
+    def tap(self, x, y, hold_ms=80, 后等=0.2):
+        """Laya 只认 touch，不认 mouse（已实测）。后等=0 时由调用方自己测反应时间"""
         self._call("Input.dispatchTouchEvent",
                    {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
         time.sleep(hold_ms / 1000.0)
         self._call("Input.dispatchTouchEvent",
                    {"type": "touchEnd", "touchPoints": []})
-        time.sleep(0.2)   # 左总要求：点击后等 0.2s
+        if 后等:
+            time.sleep(后等)
+
+    def 拖拽(self, x1, y1, x2, y2, 步数=12, 每步=0.016, 后等=0.0):
+        """地图拖拽：touchStart → 多点 touchMove → touchEnd"""
+        self._call("Input.dispatchTouchEvent",
+                   {"type": "touchStart", "touchPoints": [{"x": x1, "y": y1}]})
+        for i in range(1, 步数 + 1):
+            x = x1 + (x2 - x1) * i / 步数
+            y = y1 + (y2 - y1) * i / 步数
+            self._call("Input.dispatchTouchEvent",
+                       {"type": "touchMove",
+                        "touchPoints": [{"x": int(x), "y": int(y)}]})
+            time.sleep(每步)
+        self._call("Input.dispatchTouchEvent",
+                   {"type": "touchEnd", "touchPoints": []})
+        if 后等:
+            time.sleep(后等)
 
     def 截图(self, retries=2, fmt="png", quality=None, clip=None, scale=None):
         """
