@@ -25,14 +25,34 @@ import numpy as np
 from PIL import Image
 
 库文件 = "记忆/界面库.jsonl"
-阈值 = 0.985        # 余弦相似度阈值（1.0 = 完全相同）
+阈值 = 0.96
 
 
 def 指纹(im):
-    """16x16 灰度 → 256 维，归一化后余弦可比"""
-    g = im.convert("L").resize((16, 16), Image.BILINEAR)
-    v = np.asarray(g, dtype=np.float32).reshape(-1)
-    v = v - v.mean()
+    """3x3 分块指纹（每块 8x8 = 576 维），顶栏/底栏权重高于中间地图区。
+    为什么：全图 16x16 会把"封地"和"世界地图"混成一个（都是地图+底栏），
+    实测误判过 0.965。分块加权后顶栏文字差异能拉开。"""
+    g = im.convert("L")
+    W, H = g.size
+    # (x起, y起, x止, y止, 权重)
+    块表 = [
+        (0.00, 0.00, 0.33, 0.30, 1.4), (0.33, 0.00, 0.67, 0.30, 1.0),
+        (0.67, 0.00, 1.00, 0.30, 1.4),
+        (0.00, 0.30, 0.33, 0.62, 0.7), (0.33, 0.30, 0.67, 0.62, 0.5),
+        (0.67, 0.30, 1.00, 0.62, 0.7),
+        (0.00, 0.62, 0.33, 0.90, 0.9), (0.33, 0.62, 0.67, 0.90, 0.6),
+        (0.67, 0.62, 1.00, 0.90, 0.9),
+        (0.00, 0.90, 0.50, 1.00, 1.6), (0.50, 0.90, 1.00, 1.00, 1.6),
+    ]
+    段 = []
+    for x0, y0, x1, y1, w in 块表:
+        box = (int(x0 * W), int(y0 * H), max(int(x1 * W), 1), max(int(y1 * H), 1))
+        c = np.asarray(g.crop(box).resize((8, 8), Image.BILINEAR),
+                       dtype=np.float32).reshape(-1)
+        c = c - c.mean()
+        n = np.linalg.norm(c)
+        段.append((c / n if n > 1e-6 else c) * w)
+    v = np.concatenate(段)
     n = np.linalg.norm(v)
     return (v / n if n > 1e-6 else v).tolist()
 
@@ -86,20 +106,27 @@ def 认(im=None, 库=None):
     t = time.time()
     分 = M @ v
     耗 = (time.time() - t) * 1000
-    i = int(np.argmax(分))
-    return (库[i]["名"], float(分[i]), 库[i].get("动作"), 耗) if 分[i] >= 阈值 else (None, float(分[i]), None, 耗)
+    # 同一界面可能存了多个样本（画面动态变化），按名字取最高分
+    最好 = {}
+    for i, r in enumerate(库):
+        n = r["名"]
+        if n not in 最好 or 分[i] > 最好[n][0]:
+            最好[n] = (float(分[i]), i)
+    名, (最高分, 序) = max(最好.items(), key=lambda kv: kv[1][0])
+    return ((名, 最高分, 库[序].get("动作"), 耗) if 最高分 >= 阈值
+            else (None, 最高分, None, 耗))
 
 
-def 学(名, 动作="", im=None):
+def 学(名, 动作="", im=None, 追加=True):
+    """默认追加样本（同一界面存多张，应对动态元素）；追加=False 时覆盖旧样本"""
     im = im or 取当前图()
     库 = 载库()
-    for r in 库:
-        if r["名"] == 名:
-            r["向量"] = 指纹(im)
-            r["动作"] = 动作 or r.get("动作", "")
-            r["次数"] = r.get("次数", 0) + 1
-            存库(库)
-            return 名
+    if not 追加:
+        库 = [r for r in 库 if r["名"] != 名]
+    else:
+        # 同名已有 5 条就不再追加（防库膨胀）
+        if sum(1 for r in 库 if r["名"] == 名) >= 5:
+            库 = [r for r in 库 if r["名"] != 名]
     库.append({"名": 名, "向量": 指纹(im), "动作": 动作, "次数": 1})
     存库(库)
     return 名
