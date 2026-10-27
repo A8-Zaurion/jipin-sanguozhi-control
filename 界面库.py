@@ -73,8 +73,15 @@ def 认(im=None, 库=None):
     im = im or 取当前图()
     库 = 库 if 库 is not None else 载库()
     if not 库:
-        return None, 0.0
+        return None, 0.0, None, 0.0
     v = np.asarray(指纹(im), dtype=np.float32)
+    有效 = [r for r in 库 if r.get("向量") or r.get("v256")]
+    for r in 有效:
+        if "向量" not in r:
+            r["向量"] = r.get("v256")
+    if not 有效:
+        return None, 0.0, None, 0.0
+    库 = 有效
     M = np.asarray([r["向量"] for r in 库], dtype=np.float32)
     t = time.time()
     分 = M @ v
