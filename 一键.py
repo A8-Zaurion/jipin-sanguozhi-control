@@ -123,3 +123,9 @@ def 按比例(g, 横比, 纵比, hold_ms=150):
     x, y = int(横比 * vw), int(纵比 * vh)
     g.tap(x, y, hold_ms=hold_ms, 后等=0)
     return (x, y)
+
+
+def 标签(g):
+    """只读按钮标签（不截图、不采样）—— 页面识别专用，约 15ms"""
+    import 钮
+    return [(h["label"], h["cx"], h["cy"]) for h in 钮.列(g)]
