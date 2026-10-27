@@ -71,15 +71,15 @@ def 升到(g, 目标=5, 最多=12, 等=1.9):
             continue
         钮 = 绿钮(a)
         if not 钮:
-            # 没有绿钮 = 有升级正在队列里跑（面板上只剩金色"N秒"加速）。
-            # 实测升级只要 5 秒，等它跑完绿钮就会回来，**不花元宝加速**。
-            if 点金关弹窗(g) is False:
-                pass
-            time.sleep(6)
-            a2 = 刷怪.取图(g)
-            if not 绿钮(a2):
-                break
-            continue
+            # 没有绿钮 → 面板上通常是「元宝立即(蓝) + 等待N分(金)」两个按钮。
+            # 左总 16:55 明确：**金色时间按钮直接点，不花元宝**。
+            bars = [b for b in 领礼包._金宽条(a, 最小宽=110, 最小高=34) if b[1] > 420]
+            if bars:
+                x, y, _ = bars[0]
+                g.tap(x, y, hold_ms=150, 后等=2.0)
+                print("    点了时间按钮(%d,%d)，已排队升级" % (x, y), flush=True)
+                return 次 + 1
+            break
         x, y, _ = 钮[0]
         g.tap(x, y, hold_ms=150, 后等=等)
         次 += 1
