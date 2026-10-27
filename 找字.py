@@ -36,9 +36,12 @@ JS = r"""
   }
   function walk(node, depth){
     if (!node || depth > 60 || n > 20000) return;
+    // 整棵子树不可见 → 直接剪掉。这是关键：游戏把不用的页面留在场景里（只设 visible=false），
+    // 以前会把隐藏页的文字（地图标签、任务面板、底栏）一起读出来，导致"点到了看不见的按钮"。
+    if (node.visible === false || node.alpha === 0) return;
     n++;
     var t = node.text;
-    if (typeof t === "string" && t.indexOf(kw) >= 0 && node.visible !== false){
+    if (typeof t === "string" && t.indexOf(kw) >= 0){
       var p = pos(node);
       if (p) out.push({text: t.slice(0,24),
                        x: Math.min(p[0], p[2] !== undefined ? p[2] : p[0]),
@@ -74,8 +77,29 @@ def 自标定(g):
     缩放, 缩放y, 偏x, 偏y = sx, sy, ox, oy
     cr = d["canvasRect"]
     g.视口 = (cr["w"], cr["h"])          # 视口过滤要用，标定时顺手设上
-    # 关键：找字 返回的已经是"当前页 CSS 坐标"，必须让 tap 不再二次缩放
+    # 关键：find 返回的已经是"当前页 CSS 坐标"，必须让 tap 不再二次缩放
     g.基准 = (cr["w"], cr["h"])
+    # 标题栏偏移：截图含顶部微信标题栏，触摸坐标按截图算（2026-10-27 20:15 实测确认）
+    #   点 (24,18) 命中了截图 (24,18) 的微信侧栏图标 → 触摸坐标 = 截图CSS坐标
+    #   所以 Laya 坐标 → 可点坐标 必须再加"截图高 − 画布高"
+    try:
+        import io as _io
+        from PIL import Image as _Im
+        with _Im.open(_io.BytesIO(g.截图(fmt="jpeg", quality=30))) as _im:
+            截高 = _im.size[1] / 2.0
+        偏y = 截高 - cr["h"]
+        # 触摸坐标 = 截图CSS坐标（innerHeight 实测 754 = 截图CSS高）。
+        # 所以基准和视口都设为浏览器视口尺寸 → 换算恒为 1，绝不二次缩放。
+        try:
+            vw = float(g.eval("window.innerWidth"))
+            vh = float(g.eval("window.innerHeight"))
+        except Exception:
+            vw, vh = cr["w"], 截高
+        g.视口 = (vw, vh)
+        g.基准 = (vw, vh)
+        return (sx, sy, ox, 偏y)
+    except Exception:
+        return (sx, sy, ox, oy)
     return (sx, sy, ox, oy)
 
 

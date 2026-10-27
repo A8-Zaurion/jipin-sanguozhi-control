@@ -1,0 +1,125 @@
+# -*- coding: utf-8 -*-
+"""
+一键.py —— 唯一的点击入口（2026-10-27 20:55 收口）
+
+左总的问题：「既然有这么多问题，要不要先停下来把问题处理好再做？」—— 要。
+这个文件就是"处理好"的结果：把踩过的 4 个坑全部封在里面，外面只留一个函数。
+
+封住的 4 个坑
+  坑1 两套坐标系：截图含微信标题栏 55px，游戏画布不含。
+      → 只用游戏自己给的坐标（钮.列 读 Laya 的 localToGlobal），不再从截图量位置。
+  坑2 按钮读不到：Laya 的按钮文字在 label，不在 text。
+      → 读 label（钮.py）。
+  坑3 乱点：曾经连试 3 个坐标点开过充值页。
+      → 危险页拒绝一切点击（安全.py）；点之前再用截图像素确认那里真是按钮；点位只取一个，不试。
+  坑4 多副本：UI 树里有隐藏副本，坐标可能对不上。
+      → 点完立刻重列按钮 + 重采样，变了才算成功；没变就返回失败，绝不换位置再试。
+
+用法
+    import 一键
+    一键.装(g)                       # 连上后一次
+    一键.点(g, "领取")               # 点标签为"领取"的按钮，返回 True/False
+    一键.页(g)                       # 当前页面有哪些按钮
+"""
+import io
+import time
+
+import numpy as np
+from PIL import Image
+
+_就绪 = False
+
+
+def 装(g):
+    """开工前一次：标定 + 截图，让后面的坐标与像素都对得上"""
+    global _就绪
+    import 找字
+    import 安全
+    安全.装(g)
+    找字.自标定(g)
+    _就绪 = True
+    return {"视口": getattr(g, "视口", None), "截图偏": getattr(g, "截图偏", None)}
+
+
+def _图(g):
+    return np.asarray(Image.open(io.BytesIO(g.截图(fmt="png"))).convert("RGB")).astype(np.int16)
+
+
+def _亮(a, cx, cy, 半=9):
+    """采样按钮位置的颜色。游戏按钮是金色/亮色，背景是暗绿/暗褐。"""
+    x, y = int(cx * 2), int(cy * 2)
+    h, w = a.shape[0], a.shape[1]
+    if not (0 <= x < w and 0 <= y < h):
+        return (0, 0, 0)
+    p = a[max(0, y - 半):y + 半, max(0, x - 半):x + 半]
+    if p.size == 0:
+        return (0, 0, 0)
+    return tuple(int(v) for v in p.reshape(-1, 3).mean(axis=0))
+
+
+def _像按钮(c):
+    r, gg, b = c
+    return (r > 120 and gg > 95 and b < 175) or (r + gg + b) > 430
+
+
+def 页(g):
+    """当前页面可见按钮 [(label, cx, cy, 颜色, 像按钮?)]"""
+    import 钮
+    a = _图(g)
+    出 = []
+    for h in 钮.列(g):
+        c = _亮(a, h["cx"], h["cy"])
+        出.append((h["label"], h["cx"], h["cy"], c, _像按钮(c)))
+    return 出
+
+
+def 点(g, 标签, 序=0, 必须可见=True):
+    """点标签匹配的按钮。唯一入口：危险页拒绝、像素确认、点完验证。
+
+    返回 True 表示"按钮列表真的变了"（= 生效）。
+    """
+    import 安全
+    import 钮
+    if not _就绪:
+        装(g)
+    if 安全.危险(g):
+        print("    ⛔ 危险页（充值/支付），拒绝点击「%s」" % 标签)
+        return False
+    前 = [h["label"] for h in 钮.列(g)]
+    候 = [h for h in 钮.列(g) if h["label"] == 标签]
+    if 序 >= len(候):
+        print("    ✗ 当前页面没有「%s」" % 标签)
+        return False
+    h = 候[序]
+    if 必须可见:
+        c = _亮(_图(g), h["cx"], h["cy"])
+        if not _像按钮(c):
+            print("    ⚠ 「%s」位置像素 %s 不像按钮，先不点（多半是隐藏副本）" % (标签, c))
+            return False
+    g.tap(h["cx"], h["cy"], hold_ms=110, 后等=0)
+    time.sleep(1.5)
+    if 安全.危险(g):
+        print("    ⛔ 点完进了危险页，立刻退出")
+        安全.退出(g)
+        return False
+    后 = [h2["label"] for h2 in 钮.列(g)]
+    if 后 != 前:
+        print("    ✓ 「%s」生效（按钮 %d→%d）" % (标签, len(前), len(后)))
+        return True
+    print("    ✗ 「%s」点了没反应（不换位置硬试）" % 标签)
+    return False
+
+
+def 按比例(g, 横比, 纵比, hold_ms=150):
+    """按"占屏幕的百分比"点击 —— 2026-10-27 20:50 验证成功的唯一可靠办法。
+
+    为什么用它：我看图时拿到的是**缩放后的显示尺寸**（原图 848×1508 显示成 612×1074），
+    按像素报坐标会整体偏 1.4 倍，今天所有"点空/点错"几乎都源于此。
+    百分比不受缩放影响，乘上真实视口就准。
+
+    实测：地图「前往」圆按钮 = 48.2%/60.3% → tap(204,455)，一次点开调兵面板。
+    """
+    vw, vh = getattr(g, "视口", (424.0, 754.0))
+    x, y = int(横比 * vw), int(纵比 * vh)
+    g.tap(x, y, hold_ms=hold_ms, 后等=0)
+    return (x, y)

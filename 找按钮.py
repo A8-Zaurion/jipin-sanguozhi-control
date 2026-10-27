@@ -85,33 +85,61 @@ if __name__ == "__main__":
 
 
 def 引导框掩码(a):
-    """引导框的角括号是"接近白的高亮金"，用它能把金色屋顶/金币区分开。
-    2026-10-27 实测：官邸4.png 里只命中 4 个 36x36 的角括号，坐标 (179,265)/(229,265)/(179,302)/(229,302)。"""
+    """游戏的"引导框"是**橙色发光四角括号**（左总 20:41 演示图实测）。
+    旧实现用"接近白的高亮金"(R>240,G>215,B>180) —— 橙框 (R≈255,G≈180,B≈60) 根本匹配不上，
+    所以检测永远返回空，导致只能退回去猜文字坐标。这是今天反复卡住的真正根因。
+    """
     R, G, B = a[:, :, 0].astype(np.int16), a[:, :, 1].astype(np.int16), a[:, :, 2].astype(np.int16)
-    return (R > 240) & (G > 215) & (B > 110) & (B < 180)
+    return (R > 200) & (G > 125) & (G < 225) & (B < 130) & ((R - B) > 95) & ((G - B) > 45)
 
 
 def 找引导框(a):
-    """找游戏的"引导金框"（四角括号），返回中心 CSS (x, y) 或 None。
+    """找引导框中心，返回 CSS (x, y) 或 None。
 
-    为什么以它为准：这是**游戏自己**标出来的"该点这里"，比我按坐标猜准得多。
-    已验证位置：官邸建筑本体、任务面板的「前往」、地图目标。
+    实测出现位置（左总演示）：任务面板的「前往」、政务页的「前往」、地图上的「政务」图标、
+    地图操作条的「前往」圆按钮、以及所有被选中的目标。**游戏自己标的"点这里"**。
     """
     块 = []
     for x0, y0, x1, y1, n in 连通块(引导框掩码(a), 缩=2, 最小点=8):
         bw, bh = x1 - x0, y1 - y0
-        if not (14 <= bw <= 80 and 14 <= bh <= 80):
+        if not (10 <= bw <= 110 and 10 <= bh <= 110):
             continue
-        if n / float(bw * bh) > 0.25:      # 角括号是细线，填充率低
+        if n / float(bw * bh) > 0.45:      # 角括号是细线，填充率低；实心块排除
             continue
         块.append((x0, y0, x1, y1, n))
-    if len(块) < 3:                        # 至少 3 个角才算框（有时一个角被遮）
+    if len(块) < 3:
         return None
     块.sort(key=lambda b: -b[4])
     块 = 块[:4]
     xs0 = min(b[0] for b in 块); ys0 = min(b[1] for b in 块)
     xs1 = max(b[2] for b in 块); ys1 = max(b[3] for b in 块)
     bw, bh = xs1 - xs0, ys1 - ys0
-    if not (80 <= bw <= 320 and 55 <= bh <= 220):
+    if not (40 <= bw <= 340 and 30 <= bh <= 240):
         return None
     return ((xs0 + xs1) // 4, (ys0 + ys1) // 4)
+
+
+def 找所有框(a):
+    """返回所有成组的引导框中心（可能同屏多个），按可信度排序"""
+    出 = []
+    块 = []
+    for x0, y0, x1, y1, n in 连通块(引导框掩码(a), 缩=2, 最小点=8):
+        bw, bh = x1 - x0, y1 - y0
+        if 10 <= bw <= 110 and 10 <= bh <= 110 and n / float(bw * bh) <= 0.45:
+            块.append((x0, y0, x1, y1, n))
+    if len(块) < 3:
+        return 出
+    块.sort(key=lambda b: -b[4])
+    for 起 in range(0, len(块), 4):
+        组 = 块[起:起+4]
+        if len(组) < 3:
+            break
+        xs0 = min(b[0] for b in 组); ys0 = min(b[1] for b in 组)
+        xs1 = max(b[2] for b in 组); ys1 = max(b[3] for b in 组)
+        bw, bh = xs1 - xs0, ys1 - ys0
+        if 40 <= bw <= 340 and 30 <= bh <= 240:
+            出.append(((xs0 + xs1) // 4, (ys0 + ys1) // 4))
+    return 出
+
+
+
