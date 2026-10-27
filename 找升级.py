@@ -82,7 +82,7 @@ def 找箭头(a):
         出.append({
             "x": (x0 + x1) // 2,
             "y": (y0 + y1) // 2,
-            "css": ((x0 + x1) // 4, (y0 + y1) // 4),
+            "css": (int((x0 + x1) // 4), int((y0 + y1) // 4)),
             "w": bw, "h": bh, "n": int(n),
         })
     出.sort(key=lambda d: -d["n"])
