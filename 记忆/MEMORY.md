@@ -876,3 +876,18 @@ tap=dispatchTouchEvent、截图、失败重试+降级计数）。
 启动器：`启动Chrome.bat`（双击运行，agent 不跑）。Chrome 155 起**默认配置目录开调试端口会被忽略**，
 必须 `--user-data-dir` 独立目录（`Chrome调试配置/`，已 gitignore）+ `--remote-allow-origins=*`。
 `GAME_URL` 留空 → 首次手工打开游戏页，靠 `--restore-last-session` 后续自动恢复。
+
+## 24. 输入手段终局复核（2026-10-27 实测，推翻旧结论的一部分）
+
+| 手段 | 对微信 Qt 窗口 | 对游戏 canvas |
+|---|---|---|
+| SendInput（鼠标/键盘） | 🔴 全部无效（光标能移动、点击 0 反应） | 🔴 无效（旧结论一致） |
+| PostMessage WM_LBUTTONDOWN/UP | 🟢 **有效**（成功切面板、弹出资料卡） | 未测（理论上 Laya 不认） |
+| CDP dispatchTouchEvent | — | 🟢 有效（唯一可用） |
+
+PostMessage 实测坐标映射（微信主窗口 2034×1257 物理，DPI 200%）：
+`lparam_x = 图x − 13`，`lparam_y = 2 × 图y`（图 = ImageGrab 从窗口左上截的图）。
+左侧栏图标（图像 y）：头像 63 / 聊天 124 / 通讯录 180 / 收藏 237 / 圆环 295 / 手机 488 / 菜单 620。
+其中 237=收藏、295 点击无反应（疑似非小程序入口）。**微信 4.0 左侧栏没有独立"小程序"按钮**。
+
+结论：GUI 兜底只对原生窗口控件有效，且坐标半靠摸索；游戏内操作只能走 CDP。
