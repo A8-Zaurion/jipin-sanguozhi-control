@@ -281,6 +281,7 @@ class Game:
 
     def tap(self, x, y, hold_ms=80, 后等=0.2, 允许禁区=False):
         """Laya 只认 touch，不认 mouse（已实测）。后等=0 时由调用方自己测反应时间"""
+        x, y = int(x), int(y)          # numpy int64 不能进 json
         if not self._过禁区(x, y, 允许禁区):
             return False
         self._call("Input.dispatchTouchEvent",
@@ -298,6 +299,7 @@ class Game:
         返回实际发出的点击数（被禁点区丢弃的不算）。"""
         if not self.ws:
             raise ConnectionError("未连接")
+        点列 = [(int(it[0]), int(it[1])) + tuple(it[2:]) for it in 点列]
         点列 = [it for it in 点列 if self._过禁区(it[0], it[1], 允许禁区)]
         if not 点列:
             return 0
