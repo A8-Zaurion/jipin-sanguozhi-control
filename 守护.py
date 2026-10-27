@@ -152,6 +152,10 @@ class 服务:
 
 
 def main():
+    try:
+        ctypes.windll.kernel32.SetConsoleTitleW("三国-服务")
+    except Exception:
+        pass
     gap = float(sys.argv[1]) if len(sys.argv) > 1 else 3.0
     svc = 服务()
     svc.写("守护启动，检查间隔 %.1fs" % gap)

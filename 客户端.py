@@ -13,10 +13,17 @@ import socket
 import sys
 import time
 
+import ctypes
+
 from ws import WS
 
 PORT = 62000
 DURATION = int(sys.argv[1]) if len(sys.argv) > 1 else 600
+
+try:
+    ctypes.windll.kernel32.SetConsoleTitleW("三国-客户端")
+except Exception:
+    pass
 
 
 def log(*a):
