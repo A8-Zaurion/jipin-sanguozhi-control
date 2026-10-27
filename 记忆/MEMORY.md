@@ -859,3 +859,17 @@ CDP 通道不稳定的根源是 **frida attach 到容器进程，容器会重建
 自动捕获新容器进程并注入，而不是手动 attach 一个固定 pid。
 这样容器重建后能自动接上，不用每次重来。
 
+
+## 23. Chrome 通道（2026-10-27 左总定规矩，替代微信 WMPF 通道）
+
+固定连 `ws://127.0.0.1:9222`。五条铁律：
+1. Chrome 由外部 bat 启动，agent **只连不开不关**
+2. 连上先枚举全部 target + 所有 iframe，**游戏在内嵌 iframe**，不操作外层页面
+3. 识别失败/抓不到 → 重新枚举 iframe、切 frame，**重试 2 次**；不许让用户重开浏览器
+4. 任务跑完**只断开 CDP 连接**，禁止关 Chrome 和游戏标签（保留页面热启动）
+5. CDP 连续 3 次失败 → 抛 `DegradeError`，**自动降级 Computer Use 截图模拟鼠标**兜底
+
+实现：`连接.py`（枚举 targets/frames、自动选游戏 iframe、attach flatten sessionId、
+tap=dispatchTouchEvent、截图、失败重试+降级计数）。
+坑：shell 有 HTTP_PROXY=127.0.0.1:51200，urllib 会把 127.0.0.1 请求转给代理返回 502，
+必须用 `ProxyHandler({})` 强制绕过。WS 直连 socket 不受代理影响。
