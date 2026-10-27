@@ -33,17 +33,41 @@ def 快照(g):
     return 出
 
 
+def 多点(g):
+    """[(文字, x, y)] —— 保留同名多处的全部位置（地图上和面板上可能有同名）"""
+    出 = []
+    for t in 找字.找(g, "", 上限=3000):
+        s = t["text"].strip()
+        if not s or not 找字.在视口(g, t):
+            continue
+        x, y = 找字.转(t["x"] + t["w"] // 2, t["y"] + t["h"] // 2)
+        出.append((s, x, y))
+    return 出
+
+
 def 有(g, 文字):
     return 文字 in 快照(g)
 
 
-def 点(g, 文字, 校验=True, 等秒=0.05):
-    """点一次。返回 (耗时ms, 是否确认生效)"""
+def 点(g, 文字, 校验=True, 等秒=0.05, x范围=None, y范围=None, 序=0, 最下=False):
+    """点一次。返回 (耗时ms, 是否确认生效)
+
+    同名多处时的选择器（今天踩的坑：地图上也有「挑战」「切磋」，点错了会跳回地图）：
+      x范围/y范围  只在这些像素范围里挑
+      最下         取最靠下的那个（列表按钮通常在下方）
+      序           第几个（默认 0）
+    """
     t0 = time.time()
-    m = 快照(g)
-    if 文字 not in m:
+    候 = [(x, y) for s, x, y in 多点(g) if s == 文字]
+    if x范围:
+        候 = [c for c in 候 if x范围[0] <= c[0] <= x范围[1]]
+    if y范围:
+        候 = [c for c in 候 if y范围[0] <= c[1] <= y范围[1]]
+    if not 候:
         return (0, False)
-    x, y = m[文字]
+    候.sort(key=lambda c: c[1])
+    x, y = 候[-1] if 最下 else 候[min(序, len(候) - 1)]
+    m = 快照(g)
     g.tap(x, y, hold_ms=70, 后等=0)
     if not 校验:
         return ((time.time() - t0) * 1000, True)
@@ -66,6 +90,28 @@ def 链(g, 文字列):
     return " | ".join(录)
 
 
+def 界面(g):
+    """用文字组合判断"我现在在哪一屏"（5ms，不截图）。
+    这是状态机的核心：先认清位置，再决定动作，避免"不知道点哪里"。"""
+    m = 快照(g)
+    k = set(m)
+    def 含(*ws):
+        return all(w in k for w in ws)
+    if 含("剩余挑战次数") or ("挑战" in k and "刷新对手" in k):
+        return "群雄列表"
+    if 含("章节任务") or ("前往" in k and "领取" in k):
+        return "任务面板"
+    if 含("演武场") and 含("探险"):
+        return "征战页"
+    if 含("下一战"):
+        return "战斗"
+    if 含("世界") and 含("征战") and 含("英雄"):
+        return "主界面"
+    if 含("入侵") or 含("村落") or 含("牧场"):
+        return "世界地图"
+    return "未知"
+
+
 def 主():
     g = 连接.Game(verbose=False)
     g.port = 62000
@@ -73,6 +119,9 @@ def 主():
     try:
         找字.自标定(g)
         cmd = sys.argv[1] if len(sys.argv) > 1 else "看"
+        if cmd == "哪":
+            print("当前界面:", 界面(g), "| 文字", len(快照(g)), "条")
+            return
         if cmd == "看":
             m = 快照(g)
             print("可点文字 %d 条（5ms 读的，没截图）" % len(m))
