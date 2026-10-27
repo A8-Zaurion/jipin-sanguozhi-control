@@ -253,11 +253,27 @@ class Game:
                    {"type": "touchEnd", "touchPoints": []})
         time.sleep(0.2)   # 左总要求：点击后等 0.2s
 
-    def 截图(self, retries=2):
+    def 截图(self, retries=2, fmt="png", quality=None, clip=None, scale=None):
+        """
+        fmt: "png" | "jpeg"
+        clip: (x, y, w, h) CSS 坐标，只截这块（快很多）
+        scale: 缩放系数，0.5 = 半分辨率
+        """
+        params = {"format": fmt}
+        if fmt == "jpeg":
+            params["quality"] = quality if quality is not None else 60
+        if clip:
+            params["clip"] = {"x": clip[0], "y": clip[1],
+                              "width": clip[2], "height": clip[3], "scale": 1}
+        if scale is not None:
+            params["clip"] = params.get("clip") or {
+                "x": 0, "y": 0,
+                "width": 384, "height": 714, "scale": 1}
+            params["clip"]["scale"] = scale
         last = None
         for i in range(1 + retries):
             try:
-                r = self._call("Page.captureScreenshot", {"format": "png"})
+                r = self._call("Page.captureScreenshot", params)
                 if "result" in r:
                     self.fail_count = 0
                     return base64.b64decode(r["result"]["data"])

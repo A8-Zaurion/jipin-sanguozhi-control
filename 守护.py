@@ -83,6 +83,8 @@ class 服务:
         self.proc = None
         self.hooked_pid = None
         self.ready = False
+        self.need_autodetect = False   # 缓存配置不存在时自动回退扫描
+        self.t_start = 0
         self.logf = open(LOG, "a", encoding="utf-8")
 
     def 写(self, msg):
@@ -93,10 +95,20 @@ class 服务:
 
     def 启动(self):
         self.停止(quiet=True)
-        self.写("启动服务 ...")
+        auto = " --auto-detect" if self.need_autodetect else ""
+        # 优先用 esbuild 打包好的单文件：node 启动 0.46s，远快于 npx tsx 的 3.2s
+        built = os.path.join(SVC_DIR, "build", "index.cjs")
+        if os.path.exists(built):
+            cmd = 'node build/index.cjs%s --debug-frida' % auto
+            方式 = "打包版node"
+        else:
+            cmd = 'npx tsx src/index.ts%s --debug-frida' % auto
+            方式 = "tsx源码"
+        self.写("启动服务（%s / %s）..." % (方式,
+                 "扫描偏移" if self.need_autodetect else "缓存偏移"))
+        self.t_start = time.time()
         self.proc = subprocess.Popen(
-            "npx tsx src/index.ts --auto-detect --debug-frida",
-            cwd=SVC_DIR, shell=True, stdout=subprocess.PIPE,
+            cmd, cwd=SVC_DIR, shell=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
             errors="replace", bufsize=1)
         self.hooked_pid = None
@@ -115,9 +127,15 @@ class 服务:
             if m:
                 self.hooked_pid = int(m.group(1))
                 self.写("已注入 pid=%d" % self.hooked_pid)
+            if "version config not found" in line:
+                self.need_autodetect = True
+                self.写("⚠ 没有该版本偏移缓存，下次启动回退自动扫描")
+            if "detected hook offsets:" in line:
+                self.写("提示：把上面这行 JSON 存成 "
+                       "frida/config/win32/addresses.<版本>.json 可免扫描")
             if READY_MARK in line:
                 self.ready = True
-                self.写("服务就绪，可打开小程序")
+                self.写("服务就绪，可打开小程序（耗时 %.2fs）" % (time.time() - self.t_start))
             if "miniapp client connected" in line:
                 self.写("★ 小程序已连上 9421")
 
