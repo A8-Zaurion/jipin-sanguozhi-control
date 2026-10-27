@@ -197,3 +197,75 @@ def 可点(g):
         出.append({"名": h["t"] or h["sk"] or "-", "类": h["cls"], "皮肤": h["sk"],
                    "点": (cx, cy), "尺寸": (int(h["w"]), int(h["h"]))})
     return 出
+
+
+JS_扫屏 = r"""
+(function(步){
+  var L = window.frames[1].Laya, P = L.Point;
+  var SW = L.stage.width, SH = L.stage.height;
+  function vis(n){ return n && n.visible !== false && n.alpha !== 0; }
+  function 含(n, x, y){
+    try {
+      var w = n.width || 0, h = n.height || 0;
+      if (w <= 0 || h <= 0) return false;
+      var a = n.localToGlobal(new P(0,0)), b = n.localToGlobal(new P(w,h));
+      return x >= Math.min(a.x,b.x) && x <= Math.max(a.x,b.x) &&
+             y >= Math.min(a.y,b.y) && y <= Math.max(a.y,b.y);
+    } catch(e){ return false; }
+  }
+  function pick(n, x, y, d){
+    if (!n || d > 40 || !vis(n)) return null;
+    if (!含(n, x, y)) return null;
+    var ch = n._childs || n.children || [];
+    for (var i = ch.length - 1; i >= 0; i--){ var r = pick(ch[i], x, y, d+1); if (r) return r; }
+    return n;
+  }
+  function 是遮罩(n){ var w=n.width||0,h=n.height||0; return w >= SW*0.9 && h >= SH*0.9; }
+  function 命中(x, y){
+    var tops = L.stage._childs || L.stage.children || [];
+    for (var i = tops.length - 1; i >= 0; i--){
+      var r = pick(tops[i], x, y, 0);
+      if (r && !是遮罩(r)) return r;
+    }
+    return null;
+  }
+  var out = [], seen = {}, seq = 0, n = 0;
+  for (var y = 步; y < SH; y += 步){
+    for (var x = 步; x < SW; x += 步){
+      n++;
+      var r = 命中(x, y);
+      if (!r) continue;
+      var id = r._扫id || (r._扫id = ++seq);
+      if (seen[id]) continue;
+      seen[id] = 1;
+      var a = r.localToGlobal(new P(0,0));
+      out.push({t: (typeof r.text === "string" ? r.text.slice(0,14) : ""),
+                lb: (typeof r.label === "string" ? r.label.slice(0,14) : ""),
+                sk: (function(){try{return (r.skin||"").slice(-26);}catch(e){return "";}})(),
+                cls: ((r.constructor && r.constructor.name) || "?").slice(0,8),
+                x: a.x, y: a.y, w: Math.round(r.width||0), h: Math.round(r.height||0)});
+    }
+  }
+  return JSON.stringify({采样: n, 控件: out});
+})
+"""
+
+
+def 扫屏(g, 步=24):
+    """网格扫描：一条命令列出屏幕上所有真实可点控件（带层序，不混后台页）。
+
+    2026-10-27 22:50 实现。原理：每 步 像素做一次 hitTest，按节点去重。
+    返回 [{名, 类, 皮肤, 点, 尺寸}]，坐标是 CSS。
+    """
+    import json
+    import 找字
+    raw = g.eval("(%s)(%d)" % (JS_扫屏.strip(), 步))
+    if not raw:
+        return []
+    d = json.loads(raw)
+    出 = []
+    for h in d.get("控件", []):
+        cx, cy = 找字.转(h["x"] + h["w"] / 2.0, h["y"] + h["h"] / 2.0)
+        出.append({"名": h["t"] or h["lb"] or h["sk"] or "-", "类": h["cls"], "皮肤": h["sk"],
+                   "点": (cx, cy), "尺寸": (int(h["w"]), int(h["h"]))})
+    return 出
