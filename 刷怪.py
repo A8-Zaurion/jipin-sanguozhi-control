@@ -159,13 +159,8 @@ def 找出发按钮(a):
 
 
 def 认界面(im):
-    """用界面库指纹认当前画面，返回 (名字, 相似度)"""
-    try:
-        import 界面库
-        r, 分, _ = 界面库.认记录(im)
-        return ((r or {}).get("名"), 分)
-    except Exception:
-        return (None, 0.0)
+    """灰度指纹已废弃（改用 找字 读 Laya UI 树）。保留函数签名，永远返回未识别。"""
+    return (None, 0.0)
 
 
 def 打一场(g, 波数=16):

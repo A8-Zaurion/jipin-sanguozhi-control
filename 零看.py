@@ -90,8 +90,7 @@ def 差异(a1, a2):
 def 界面(a):
     """用现有灰度指纹库认界面（0 token）"""
     try:
-        import 界面库
-        r = 界面库.认(Image.fromarray(a))
+        r = (None, 0.0, None, 0.0)     # 灰度指纹已废弃（改用 Laya UI 树读文字）
         名 = r[0]
         分 = r[1]
         if 名:
