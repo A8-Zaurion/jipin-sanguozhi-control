@@ -254,6 +254,54 @@ class Game:
         if 后等:
             time.sleep(后等)
 
+
+    def 连点(self, 点列, hold_ms=28, 间隔_ms=70):
+        """流水连点：不等单条响应（帧直灌 TCP），只在收尾统一 drain。
+        比 tap() 省掉每次往返的读延迟。点列 = [(x,y), ...] 或 [(x,y,间隔ms), ...]"""
+        if not self.ws:
+            raise ConnectionError("未连接")
+        ws = self.ws
+        ids = []
+        for item in 点列:
+            if len(item) == 3:
+                x, y, gap = item
+            else:
+                x, y = item
+                gap = 间隔_ms
+            ws._id += 1
+            m1 = {"id": ws._id,
+                  "method": "Input.dispatchTouchEvent",
+                  "params": {"type": "touchStart",
+                             "touchPoints": [{"x": x, "y": y}]}}
+            if self.session:
+                m1["sessionId"] = self.session
+            ws.send_json(m1)
+            ids.append(ws._id)
+            time.sleep(hold_ms / 1000.0)
+            ws._id += 1
+            m2 = {"id": ws._id,
+                  "method": "Input.dispatchTouchEvent",
+                  "params": {"type": "touchEnd", "touchPoints": []}}
+            if self.session:
+                m2["sessionId"] = self.session
+            ws.send_json(m2)
+            ids.append(ws._id)
+            time.sleep(gap / 1000.0)
+        # 收尾：把响应读干净（不阻塞太久）
+        try:
+            want = set(ids)
+            got = 0
+            deadline = time.time() + 2.0
+            while got < len(want) and time.time() < deadline:
+                r = ws.recv_json(want_id=None, timeout=0.3)
+                if r is None:
+                    break
+                if r.get("id") in want:
+                    got += 1
+        except Exception:
+            pass
+        return len(点列)
+
     def 拖拽(self, x1, y1, x2, y2, 步数=12, 每步=0.016, 后等=0.0):
         """地图拖拽：touchStart → 多点 touchMove → touchEnd"""
         self._call("Input.dispatchTouchEvent",
