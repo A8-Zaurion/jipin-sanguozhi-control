@@ -56,10 +56,37 @@ def 主():
     秒数 = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
     try:
         g = 服.接()
-    except Exception as e:
-        print("[自主] 连不上常驻服务：%s" % e)
-        print("       先双击 启动.bat")
-        return 3
+    except Exception:
+        print("[自主] 常驻服务没在跑，自动拉起（约 20 秒）...", flush=True)
+        import socket
+        import subprocess
+
+        def 端口通(p):
+            s2 = socket.socket()
+            s2.settimeout(0.4)
+            try:
+                s2.connect(("127.0.0.1", p))
+                return True
+            except Exception:
+                return False
+            finally:
+                s2.close()
+
+        if not 端口通(62000):
+            print("[自主] 调试通道也没起 —— 请先双击 启动.bat（要注入微信）")
+            return 3
+        subprocess.Popen(["cmd", "/c", "python", "挂.py"], cwd=HERE,
+                         creationflags=0x00000010)
+        for _ in range(20):
+            time.sleep(1.2)
+            try:
+                g = 服.接()
+                break
+            except Exception:
+                g = None
+        if g is None:
+            print("[自主] 常驻服务起不来，先双击 启动.bat 看报错")
+            return 3
 
     表 = 读表()
     print("=" * 54)
@@ -71,6 +98,7 @@ def 主():
     截止 = time.time() + 秒数
     有效 = 0
     空转 = 0
+    连点 = {}          # (页面, 字) → 连续成功次数，防"点了 4 次任务"这种冗余
     while time.time() < 截止:
         页 = 认屏.认(g)
 
@@ -88,12 +116,17 @@ def 主():
         for 字 in 条目.get("做", []):
             if 字 in 条目.get("禁", []):
                 continue
+            键 = (页, 字)
+            if 连点.get(键, 0) >= 2:      # 这一页这个字刚点过两次都"成功"了，别再点
+                continue
             ok, d = 点字.点(g, 字, 超时=1.2)
             if ok:
                 print("  %s [%s] ✓ %s  %s" % (time.strftime("%H:%M:%S"), 页, 字,
                                                d.get("校验", "")), flush=True)
+                连点[键] = 连点.get(键, 0) + 1
                 做了 = True
                 有效 += 1
+                time.sleep(0.45)       # 等页面稳定再认屏，否则会看到旧页面又点一次
                 break
 
         if not 做了:
@@ -104,6 +137,7 @@ def 主():
                 if ok:
                     print("  %s [%s] → %s" % (time.strftime("%H:%M:%S"), 页, 字), flush=True)
                     做了 = True
+                    time.sleep(0.6)
                     break
 
         if not 做了:
