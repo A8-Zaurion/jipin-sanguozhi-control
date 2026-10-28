@@ -28,6 +28,10 @@ def 主():
     # 中文路径在这里是普通字符串，不经过 cmd，不会被转码
     sys.path.insert(0, 代码目录)
     os.chdir(代码目录)
+    if len(sys.argv) > 1 and sys.argv[1] in ("自主", "auto", "自动"):
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        import 自主
+        return 自主.主()
     import 任务
     return 任务.主()
 

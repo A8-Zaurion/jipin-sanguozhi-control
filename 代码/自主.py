@@ -1,0 +1,125 @@
+# -*- coding: utf-8 -*-
+"""
+自主.py —— 独立循环运行，不依赖对话
+
+为什么必须有它（左总 2026-10-28 12:32 问出来的）：
+    在此之前，所有点击都是"我在对话里调一次工具跑一小段"。
+    对话一停，常驻服务被回收，一切归零 —— 那不叫自动化，那叫"我手动点"。
+
+它做的事（一个死循环）：
+    认屏 → 查页面表 → 执行该页面的动作 → 记录 → 再来
+    只在"遇到表里没写过的页面"或"危险页"时停下，写日志等人看。
+
+页面表在 代码/页面表.json，可以随时加，加完不用改代码：
+    {
+      "页面名": {
+        "做": ["领取", "一键领取"],      # 在这页优先点这些（按顺序试）
+        "去": ["任务", "前往"],          # "做"全失败时，用这些换页
+        "禁": ["放弃", "卖"]             # 这页绝对不能点的字
+      }
+    }
+
+安全：
+    · 每一击都走 点字.点（自带危险页/白底支付层/大框 三道护栏）
+    · 页面表里没登记的页面 → 立刻停，不乱点
+    · 连续 N 轮没有任何有效动作 → 停
+    · 危险等级"强" → 立即停
+
+用法
+    python 自主.py 300        # 跑 300 秒（不写就默认 600 秒）
+    双击 自主.bat 也可以（窗口留着看日志）
+"""
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+表文件 = os.path.join(HERE, "页面表.json")
+
+
+def 读表():
+    if not os.path.exists(表文件):
+        return {}
+    try:
+        with open(表文件, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def 主():
+    import 服
+    import 认屏
+    import 点字
+
+    秒数 = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
+    try:
+        g = 服.接()
+    except Exception as e:
+        print("[自主] 连不上常驻服务：%s" % e)
+        print("       先双击 启动.bat")
+        return 3
+
+    表 = 读表()
+    print("=" * 54)
+    print("  自主运行：%.0f 秒 ｜ 页面表 %d 条" % (秒数, len(表)))
+    for k, v in 表.items():
+        print("    %-8s 做=%s 去=%s" % (k, v.get("做", []), v.get("去", [])))
+    print("=" * 54, flush=True)
+
+    截止 = time.time() + 秒数
+    有效 = 0
+    空转 = 0
+    while time.time() < 截止:
+        页 = 认屏.认(g)
+
+        等级, 命中 = 点字.危险等级(g)
+        if 等级 == "强":
+            print("[停] 危险页（%s），立即停止" % "、".join(命中[:3]), flush=True)
+            break
+
+        条目 = 表.get(页)
+        if not 条目:
+            print("[停] 页面「%s」不在页面表里，不乱点" % 页, flush=True)
+            break
+
+        做了 = False
+        for 字 in 条目.get("做", []):
+            if 字 in 条目.get("禁", []):
+                continue
+            ok, d = 点字.点(g, 字, 超时=1.2)
+            if ok:
+                print("  %s [%s] ✓ %s  %s" % (time.strftime("%H:%M:%S"), 页, 字,
+                                               d.get("校验", "")), flush=True)
+                做了 = True
+                有效 += 1
+                break
+
+        if not 做了:
+            for 字 in 条目.get("去", []):
+                if 字 in 条目.get("禁", []):
+                    continue
+                ok, d = 点字.点(g, 字, 超时=1.5)
+                if ok:
+                    print("  %s [%s] → %s" % (time.strftime("%H:%M:%S"), 页, 字), flush=True)
+                    做了 = True
+                    break
+
+        if not 做了:
+            空转 += 1
+            print("  %s [%s] 没什么可做的（第%d次空转）" % (time.strftime("%H:%M:%S"), 页, 空转),
+                  flush=True)
+            if 空转 >= 3:
+                print("[停] 连续 3 轮没有有效动作", flush=True)
+                break
+            time.sleep(2.0)
+        else:
+            空转 = 0
+
+    print("\n[完] 跑了 %.0f 秒，有效动作 %d 次" % (秒数, 有效), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    主()
