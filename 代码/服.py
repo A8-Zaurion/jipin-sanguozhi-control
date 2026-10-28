@@ -104,8 +104,13 @@ class 代理:
     def _call(self, method, params=None):
         return self._发({"op": "call", "method": method, "params": params or {}}).get("ret")
 
-    def 截图(self, fmt="png", quality=80):
-        r = self._发({"op": "截图", "fmt": fmt, "quality": quality})
+    def 截图(self, fmt="png", quality=80, clip=None, **kw):
+        """clip=(x,y,w,h) 只截这块（设备 CSS 坐标）。以前不支持 clip，
+        传进来会被 **kw 吃掉不报错，导致"截了但图是空的"。"""
+        req = {"op": "截图", "fmt": fmt, "quality": quality}
+        if clip:
+            req["clip"] = list(clip)
+        r = self._发(req)
         return base64.b64decode(r["ret"])
 
     def 拖拽(self, x1, y1, x2, y2, 步数=10, 每步=0.03, 后等=1.0):

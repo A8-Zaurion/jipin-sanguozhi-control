@@ -135,7 +135,8 @@ def 执行(req):
         return {"ok": True, "ret": g.eval(req["js"])}
     if op == "截图":
         import base64
-        raw = g.截图(fmt=req.get("fmt", "png"), quality=req.get("quality", 80))
+        raw = g.截图(fmt=req.get("fmt", "png"), quality=req.get("quality", 80),
+                     clip=tuple(req["clip"]) if req.get("clip") else None)
         return {"ok": True, "ret": base64.b64encode(raw).decode()}
     if op == "call":
         return {"ok": True, "ret": g._call(req["method"], req.get("params") or {})}
