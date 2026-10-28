@@ -222,7 +222,17 @@ def 主():
     import 连接
     g = 连接.Game(verbose=False)
     g.port = 游戏端口
-    g.connect()
+    # 通道可能还没就绪（调试通道要几十秒），所以重试而不是直接崩
+    for i in range(60):
+        try:
+            g.connect()
+            break
+        except Exception as e:
+            print("[挂] 等游戏通道就绪… 第 %d 次 (%s)" % (i + 1, str(e)[:60]), flush=True)
+            time.sleep(3)
+    else:
+        print("[挂] 连不上 62000。请先跑 启动通道.bat，等游戏进去后再启动本服务。", flush=True)
+        return
     print("[挂] CDP 已连接（端口 %d），此连接全程保持" % 游戏端口, flush=True)
     刷新状态()
     print("[挂] 当前页面：%s" % 状态["页面"], flush=True)
