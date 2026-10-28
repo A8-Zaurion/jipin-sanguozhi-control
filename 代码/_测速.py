@@ -32,7 +32,7 @@ def 探(超时=1.5):
             pass
 
 
-def 等通道(最多=150):
+def 等通道(最多=300):
     t0 = time.time()
     while time.time() - t0 < 最多:
         if 探():

@@ -138,7 +138,10 @@ const handleOnLoadStart = (a1, config) => {
     // ★ 2026-10-27 最终策略（安全优先）：
     // 只处理「微信游戏」入口 1400 及其重载 1101。其它场景（1000 游戏中心、1023 卡片等）
     // 一律不碰 —— 实测碰了会把小游戏/游戏中心面板搞崩（"游戏被吃"）。
-    const HOOK_SCENES = [1400, 1101];
+    // ★ 2026-10-28 左总：入口号 1000（普通小程序入口打开的游戏）也接管。
+    //   注意：只跑后面的"改 websocket url + remote debug mode"，**不改 scene**
+    //   （改 scene 会让进程崩，issue #83）。备份：frida/hook.js.bak_20261028
+    const HOOK_SCENES = [1400, 1101, 1000];
     const sceneVal = miniappScenePtr.readInt();
     send(`[hook] scene = ${sceneVal}`);
 

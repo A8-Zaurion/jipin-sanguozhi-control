@@ -230,15 +230,57 @@ def 主():
     # 防双开：Windows 上 SO_REUSEADDR 会让两个进程同时监听同一端口，
     # 客户端就会随机连到旧进程（旧代码、旧状态），排查起来极难。
     # 所以启动前先探一下端口，有人监听就自己退出。
-    探 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    探.settimeout(0.4)
-    try:
-        探.connect(("127.0.0.1", 端口))
-        探.close()
-        print("[挂] 端口 %d 已有服务在跑，本进程退出（避免双开）" % 端口, flush=True)
+    def _端口被占():
+        探 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        探.settimeout(0.6)
+        try:
+            探.connect(("127.0.0.1", 端口))
+            return True
+        except Exception:
+            return False
+        finally:
+            探.close()
+
+    def _杀占端口的进程():
+        """只杀确实在 LISTEN 我们端口的那个 pid，不碰别的 python 进程。"""
+        try:
+            import subprocess
+            out = subprocess.run(["netstat", "-ano"], capture_output=True,
+                                 text=True, errors="replace").stdout
+            for 行 in out.splitlines():
+                if (":%d" % 端口) in 行 and "LISTENING" in 行:
+                    pid = 行.split()[-1]
+                    subprocess.run(["taskkill", "/F", "/PID", pid],
+                                   capture_output=True, text=True, errors="replace")
+                    print("[挂] 已清理僵死进程 pid=%s" % pid, flush=True)
+            time.sleep(0.6)
+        except Exception as e:
+            print("[挂] ⚠ 清理僵死进程失败：%s" % e, flush=True)
+
+    # ⚠ 光"能连上"不代表服务活着：CDP 卡住时旧进程会一直占着端口不回包，
+    # 新进程看到"端口通"就退出 → 表现就是"服务在跑，但什么都连不上"（实测反复踩）。
+    # 所以必须真的 ping 一次要到回包，才算有活着的服务。
+    def 端口有活服务():
+        探 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        探.settimeout(1.5)
+        try:
+            探.connect(("127.0.0.1", 端口))
+            探.sendall(json.dumps({"op": "ping"}).encode() + b"\n")
+            数据 = 探.recv(4096)
+            return bool(数据) and b"ok" in 数据
+        except Exception:
+            return False
+        finally:
+            探.close()
+
+    if 端口有活服务():
+        print("[挂] 端口 %d 已有活服务在跑（ping 有回应），本进程退出" % 端口, flush=True)
         return
-    except Exception:
-        探.close()
+
+    # 端口被占但不应答 = 僵死进程，必须清掉才能接管
+    if _端口被占():
+        print("[挂] 端口 %d 被僵死进程占用（ping 无回应），清理后接管" % 端口, flush=True)
+        _杀占端口的进程()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", 端口))
     srv.listen(8)
