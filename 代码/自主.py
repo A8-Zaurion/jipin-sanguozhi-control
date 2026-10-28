@@ -38,6 +38,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 表文件 = os.path.join(HERE, "页面表.json")
 
 
+# 遇到表里没有的页面（各种奖励/提示弹窗），先尝试用这些词退出去。
+# 以前是一遇到未知页就停死 —— 表现就是"点开一个东西就不动了"。
+通用退出 = ("确定", "关闭", "返回", "知道了", "朕已阅", "臣遵旨", "取消", "领取")
+
+
 def 读表():
     if not os.path.exists(表文件):
         return {}
@@ -99,6 +104,8 @@ def 主():
     有效 = 0
     空转 = 0
     连点 = {}          # (页面, 字) → 连续成功次数，防"点了 4 次任务"这种冗余
+    无进展 = 0         # 连续做了动作但页面没变
+    上页 = None
     while time.time() < 截止:
         页 = 认屏.认(g)
 
@@ -109,7 +116,18 @@ def 主():
 
         条目 = 表.get(页)
         if not 条目:
-            print("[停] 页面「%s」不在页面表里，不乱点" % 页, flush=True)
+            退了 = ""
+            for 字 in 通用退出:
+                ok, _d = 点字.点(g, 字, 超时=0.8, 允许模糊=True)
+                if ok:
+                    退了 = 字
+                    break
+            if 退了:
+                print("  %s [%s] 未登记页 → 点「%s」退出" % (time.strftime("%H:%M:%S"), 页, 退了),
+                      flush=True)
+                time.sleep(0.5)
+                continue
+            print("[停] 页面「%s」不在表里，也退不出去" % 页, flush=True)
             break
 
         做了 = False
@@ -133,9 +151,13 @@ def 主():
             for 字 in 条目.get("去", []):
                 if 字 in 条目.get("禁", []):
                     continue
+                键2 = (页, "去", 字)
+                if 连点.get(键2, 0) >= 2:      # "去"分支以前没有上限，实测连点 8 次
+                    continue
                 ok, d = 点字.点(g, 字, 超时=1.5)
                 if ok:
                     print("  %s [%s] → %s" % (time.strftime("%H:%M:%S"), 页, 字), flush=True)
+                    连点[键2] = 连点.get(键2, 0) + 1
                     做了 = True
                     time.sleep(0.6)
                     break
@@ -150,6 +172,15 @@ def 主():
             time.sleep(2.0)
         else:
             空转 = 0
+            今页 = 认屏.认(g)
+            if 今页 == 上页:
+                无进展 += 1
+                if 无进展 >= 3:
+                    print("[停] 连做了 3 次动作页面都没变化（卡在「%s」），停手" % 今页, flush=True)
+                    break
+            else:
+                无进展 = 0
+            上页 = 今页
 
     print("\n[完] 跑了 %.0f 秒，有效动作 %d 次" % (秒数, 有效), flush=True)
     return 0
