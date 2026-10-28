@@ -65,6 +65,29 @@ def 刷新状态():
 
 
 # ---------- 操作分发 ----------
+def 查尺寸(强制=False):
+    """定期抽查窗口尺寸：左总拖一下窗口，坐标就全废了（以前只能重开服务）。
+
+    10 秒最多查一次，一次 eval 约 10ms，代价可以忽略；变了就重标并写日志。
+    """
+    import 坐标
+    if not 强制 and time.time() - 尺寸检查[0] < 10:
+        return False
+    尺寸检查[0] = time.time()
+    try:
+        if not 坐标.尺寸变了(g):
+            return False
+        print("[挂] 窗口尺寸变了，重新标定坐标…", flush=True)
+        写日志("窗口尺寸变了 → 重新标定坐标")
+        坐标.标定(g, 静默=False)
+        写日志("坐标已重标 ×%.4f 偏(%.1f,%.1f)"
+              % (坐标.快照()["sx"], 坐标.快照()["ox"], 坐标.快照()["oy"]))
+        return True
+    except Exception as e:
+        print("[挂] 重标失败：%s" % e, flush=True)
+        return False
+
+
 def 执行(req):
     op = req.get("op")
     if op == "ping":

@@ -30,7 +30,7 @@ JS_字面 = r"""
   }
   walk(L.stage, 0);
   return JSON.stringify(out);
-})()
+})
 """
 
 
