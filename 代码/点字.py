@@ -133,6 +133,7 @@ JS = r"""
   var it = 列表[Math.min(idx, 列表.length-1)];
   var 目标 = it.目标;
   var r = 框(目标);
+  var r自身 = 框(it.自身);
   var cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
 
   // ---- 2) 点击前校验：这个点上最上层"会吃点击"的是谁 ----
@@ -168,6 +169,8 @@ JS = r"""
     框: [Math.round(r[0]*10)/10, Math.round(r[1]*10)/10,
          Math.round(r[2]*10)/10, Math.round(r[3]*10)/10],
     尺寸: [Math.round(目标.width||0), Math.round(目标.height||0)],
+    自身框: [Math.round(r自身[0]*10)/10, Math.round(r自身[1]*10)/10,
+             Math.round(r自身[2]*10)/10, Math.round(r自身[3]*10)/10],
     可点: 可点(目标), 遮挡: 遮挡, 屏外: 用屏外,
     透明度: Math.round(有效alpha * 100) / 100,
     顶层类: 顶层 ? ((顶层.constructor && 顶层.constructor.name) || "?") : "",
@@ -246,7 +249,7 @@ def _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms=70):
 
 
 def 点(g, 文字, 序号=0, 验证=True, 超时=0.8, 期望=None, 允许模糊=True,
-      允许遮挡=False, hold_ms=70):
+      允许遮挡=False, hold_ms=70, 点自身=False):
     """点一个"文字所属的真实按钮"。返回 (是否成功, 详情 dict)。
 
     成功 = 点击前校验全过 + 点击后游戏状态确实变了。失败直接返回原因，
@@ -279,6 +282,11 @@ def 点(g, 文字, 序号=0, 验证=True, 超时=0.8, 期望=None, 允许模糊=
         return (False, d)
 
     框 = d["框"]
+    # 点自身=True：按"文字自己的框"点。地图上的建筑名就是这种情况 ——
+    # 它的可点祖先是整页容器（框 = 全屏），按目标中心点会点到屏幕正中。
+    if 点自身 and d.get("自身框"):
+        框 = d["自身框"]
+        d["用了自身框"] = True
     cx = (框[0] + 框[2]) / 2.0
     cy = (框[1] + 框[3]) / 2.0
     d["点"] = (round(cx, 1), round(cy, 1))
