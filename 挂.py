@@ -34,6 +34,23 @@ g = None
 锁 = threading.Lock()
 状态 = {"页面": "未知", "更新于": 0, "字数": 0}
 
+# ---------- 实时日志流（给 终端.py 看的） ----------
+日志 = []
+日志锁 = threading.Lock()
+日志序 = [0]
+
+
+def 写日志(文本, 页=None):
+    with 日志锁:
+        日志序[0] += 1
+        日志.append({"id": 日志序[0],
+                     "t": time.strftime("%H:%M:%S"),
+                     "文本": 文本,
+                     "页": 页 if 页 is not None else 状态.get("页面", "?")})
+        if len(日志) > 1000:
+            del 日志[:-800]
+    return 日志序[0]
+
 # ---------- 轻量页面指纹（只读 text/label，不截图，约 30ms） ----------
 JS_指纹 = r"""
 (function(){
@@ -79,6 +96,12 @@ def _认页面(字集):
         return "群雄列表"
     if 有("演武场") and 有("探险"):
         return "征战页"
+    if 有("已招募") or 有("未招募"):
+        return "英雄列表"
+    if 有("武力") and 有("智力") and 有("魅力") and 有("统御"):
+        return "武将详情"
+    if 有("爵位条件") or 有("官邸等级上限"):
+        return "爵位页"
     if 有("爵位") and 有("幕府") and 有("史册"):
         return "建筑操作条"
     if 含("世界", "英雄", "征战", "仓库"):
@@ -108,10 +131,24 @@ def 执行(req):
     if op == "ping":
         return {"ok": True, "pid": id(g) % 100000}
     if op == "tap":
+        前页 = 状态.get("页面", "?")
         g.tap(req["x"], req["y"], hold_ms=req.get("hold_ms", 100), 后等=req.get("后等", 0))
         if req.get("刷新", True):
             刷新状态()
+        后页 = 状态.get("页面", "?")
+        变 = "" if 前页 == 后页 else "  ⇒ %s" % 后页
+        写日志("点击(%d,%d)  [%s]%s" % (req["x"], req["y"], 前页, 变))
         return {"ok": True, "状态": 状态}
+    if op == "写日志":
+        n = 写日志(req.get("文本", ""))
+        return {"ok": True, "id": n}
+    if op == "日志":
+        after = int(req.get("after", 0))
+        with 日志锁:
+            新 = [x for x in 日志 if x["id"] > after]
+            尾 = 日志序[0]
+        return {"ok": True, "日志": 新, "下一": 尾,
+                "当前": 状态.get("页面", "?")}
     if op == "eval":
         return {"ok": True, "ret": g.eval(req["js"])}
     if op == "截图":
