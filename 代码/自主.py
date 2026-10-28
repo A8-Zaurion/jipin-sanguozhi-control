@@ -116,18 +116,10 @@ def 主():
 
         条目 = 表.get(页)
         if not 条目:
-            退了 = ""
-            for 字 in 通用退出:
-                ok, _d = 点字.点(g, 字, 超时=0.8, 允许模糊=True)
-                if ok:
-                    退了 = 字
-                    break
-            if 退了:
-                print("  %s [%s] 未登记页 → 点「%s」退出" % (time.strftime("%H:%M:%S"), 页, 退了),
-                      flush=True)
-                time.sleep(0.5)
-                continue
-            print("[停] 页面「%s」不在表里，也退不出去" % 页, flush=True)
+            # 铁律：不在登记过的页面上，一个动作都不发。
+            # 以前这里会"尝试点确定/领取退出"，那正好是"不在指定页面乱点"——
+            # 今天把游戏点进支付页就是这么来的。现在直接停。
+            print("[停] 页面「%s」没有登记，不点任何东西" % 页, flush=True)
             break
 
         做了 = False
@@ -137,7 +129,7 @@ def 主():
             键 = (页, 字)
             if 连点.get(键, 0) >= 2:      # 这一页这个字刚点过两次都"成功"了，别再点
                 continue
-            ok, d = 点字.点(g, 字, 超时=1.2)
+            ok, d = 点字.点(g, 字, 超时=1.2, 页面=页)
             if ok:
                 print("  %s [%s] ✓ %s  %s" % (time.strftime("%H:%M:%S"), 页, 字,
                                                d.get("校验", "")), flush=True)
@@ -154,7 +146,7 @@ def 主():
                 键2 = (页, "去", 字)
                 if 连点.get(键2, 0) >= 2:      # "去"分支以前没有上限，实测连点 8 次
                     continue
-                ok, d = 点字.点(g, 字, 超时=1.5)
+                ok, d = 点字.点(g, 字, 超时=1.5, 页面=页)
                 if ok:
                     print("  %s [%s] → %s" % (time.strftime("%H:%M:%S"), 页, 字), flush=True)
                     连点[键2] = 连点.get(键2, 0) + 1
