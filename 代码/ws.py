@@ -14,6 +14,12 @@ class WS:
     def __init__(self, host="127.0.0.1", port=62000, path="/", timeout=5.0):
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.sock.settimeout(timeout)
+        # 关掉 Nagle：touchStart/touchEnd 都是几十字节的小包，Nagle 会把它们攒着等 ACK，
+        # 一次点击平白多几十到几百毫秒。CDP 是请求-响应模式，不需要 Nagle 合并。
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
         key = base64.b64encode(os.urandom(16)).decode()
         req = (
             "GET %s HTTP/1.1\r\n"

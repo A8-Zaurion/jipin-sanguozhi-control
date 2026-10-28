@@ -91,7 +91,7 @@ class 代理:
     def tap(self, x, y, hold_ms=100, 后等=0, 校验=False):
         """(x, y) 是**舞台坐标**，换算在常驻进程里做一次。"""
         self._发({"op": "tap", "x": round(float(x), 2), "y": round(float(y), 2),
-                  "hold_ms": int(hold_ms), "后等": float(后等)})
+                  "hold_ms": int(hold_ms), "后等": float(后等), "刷新": False})
         return True
 
     def 几何(self):
