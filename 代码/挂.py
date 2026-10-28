@@ -219,22 +219,12 @@ def 主():
         print("[挂] 连不上 62000。请先跑 启动通道.bat，等游戏进去后再启动本服务。", flush=True)
         return
     print("[挂] CDP 已连接（端口 %d），此连接全程保持" % 游戏端口, flush=True)
-    # 标定一次，换算常量存本进程全局：客户端点击只送舞台坐标，这里换一次就发出去
-    try:
-        import 坐标
-        for i in range(12):
-            try:
-                # 前 8 次严格（拿不到截图就重试，避免标题栏未知导致整屏偏 78 像素）
-                坐标.标定(g, 静默=(i > 0), 允许无截图=(i >= 8))
-                break
-            except Exception as e:
-                print("[挂] 等游戏画面就绪再标定…第 %d 次 (%s)" % (i + 1, str(e)[:70]),
-                      flush=True)
-                time.sleep(2)
-    except Exception as e:
-        print("[挂] ⚠ 标定失败（%s），点击会按 1:1 发送" % e, flush=True)
-    刷新状态()
-    print("[挂] 当前页面：%s" % 状态["页面"], flush=True)
+    # 标定不再放在启动路径上：标定要截一张图，游戏端无响应时会卡住，
+    # 结果就是"CDP 连上了但 62002 永远起不来"（实测卡 27 秒以上）。
+    # 认屏不依赖坐标，所以先让服务可用；坐标等到第一次点击时由
+    # 连接._确保标定() 自动完成（那里有异常处理和重试）。
+    # 不在启动路径上读页面：游戏切到后台/微信最小化时 eval 会一直等，
+    # 结果就是"CDP 连上了但 62002 起不来"。状态等客户端来问时再读。
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     # 防双开：Windows 上 SO_REUSEADDR 会让两个进程同时监听同一端口，

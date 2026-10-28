@@ -46,10 +46,30 @@ def _取(d, *键, 默认=None):
     return 默认
 
 
-def _动作(g, 步, 说):
+def _页面不对(步, 当前页):
+    """步里声明了「页面」而当前不在那一页 → 返回原因，否则 None。
+
+    为什么要这一条（左总 2026-10-28 15:40「拒绝点错」）：
+        老版本只校验"这个点在不在、能不能点"，不校验"该不该在这一页点"。
+        弹窗一延迟、页面一抖，照样能在错的页面上点到同名按钮 —— 那是点错，不是点空。
+        招式库里每一步都带着当时所在页面，回放时逐跳核对。
+    当前页 为 None 表示调用方没给（老调用路径），此时不拦，保持老行为。
+    """
+    要页 = 步.get("页面")
+    if 要页 and 当前页 and 当前页 != 要页:
+        return "这一步只能在「%s」上做，现在在「%s」" % (要页, 当前页)
+    return None
+
+
+def _动作(g, 步, 说, 当前页=None):
     """执行一条动作，返回 (成功, 说明)。不抛异常，失败就说清楚为什么。"""
     import 点字
     import 认屏
+
+    why = _页面不对(步, 当前页)
+    if why:
+        说("✗ 拒跑：" + why)
+        return (False, "页面不对：" + why)
 
     if "记" in 步:
         说(str(步["记"]))
@@ -125,7 +145,7 @@ def _动作(g, 步, 说):
         n = int(_取(步, "重复", 默认=1))
         for i in range(n):
             for s2 in 子:
-                ok, why = _动作(g, s2, 说)
+                ok, why = _动作(g, s2, 说, 当前页)
                 if not ok:
                     return (False, "第%d轮：%s" % (i + 1, why))
         return (True, "重复%d轮完成" % n)
@@ -135,12 +155,12 @@ def _动作(g, 步, 说):
         条件 = 步["等到"]
         最多 = int(_取(步, "最多", 默认=15))
         for i in range(最多):
-            okc, _ = _动作(g, 条件, lambda *_: None)     # 静默判条件
+            okc, _ = _动作(g, 条件, lambda *_: None, 当前页)     # 静默判条件
             if okc:
                 说("✓ 条件满足（第 %d 轮）" % (i + 1))
                 return (True, "条件满足")
             for s2 in 子:
-                ok, why = _动作(g, s2, 说)
+                ok, why = _动作(g, s2, 说, 当前页)
                 if not ok:
                     return (False, "第%d轮：%s" % (i + 1, why))
         说("✗ 循环 %d 轮后条件仍未满足" % 最多)
@@ -149,13 +169,19 @@ def _动作(g, 步, 说):
     return (False, "不认识的动作：%s" % json.dumps(步, ensure_ascii=False))
 
 
-def 跑(g, 序列, 打印=True, 上屏=False):
+def 跑(g, 序列, 打印=True, 上屏=False, 记页=False, 最长时间=0.0):
     """把一段动作序列连续执行完。任一步失败立即停，不往下猜。
 
-    返回 {"ok": 全成功, "步": [每步行], "失败": 失败原因或None, "页面": 结束页面}
+    记页=True：每步执行前认一次屏，把"当时在哪一页"记进 页迹，
+               并把它当页面守卫（步里写了「页面」就必须对得上）。
+               学招式时用它；平时别开，每步多花约 30ms。
+    最长时间：整段序列的总时长上限（秒，0=不限）。防"卡在半路慢慢磨"。
+
+    返回 {"ok", "步": [每步行], "失败", "页面", "耗时", "页迹"}
     """
     import 认屏
     行 = []
+    页迹 = []
 
     def 说(t):
         行.append(t)
@@ -169,19 +195,32 @@ def 跑(g, 序列, 打印=True, 上屏=False):
 
     t0 = time.time()
     for i, 步 in enumerate(序列):
+        # 总时长保险丝：卡住不动也不许一直耗下去（拒绝死循环）
+        if 最长时间 and (time.time() - t0) > 最长时间:
+            return {"ok": False, "步": 行, "页迹": 页迹,
+                    "失败": "第%d步前已超总时长 %.0fs，停手" % (i + 1, 最长时间),
+                    "页面": 认屏.认(g), "耗时": round(time.time() - t0, 2)}
+        当前页 = None
+        if 记页:
+            try:
+                当前页 = 认屏.认(g)
+            except Exception:
+                当前页 = "未知"
+            页迹.append(当前页)
         try:
-            ok, why = _动作(g, 步, 说)
+            ok, why = _动作(g, 步, 说, 当前页)
         except Exception as e:
             ok, why = False, "异常：%s" % e
             if 打印:
                 print("   ✗ 第%d步异常：%s" % (i + 1, e), flush=True)
         if not ok:
             return {"ok": False, "步": 行, "失败": "第%d步 %s" % (i + 1, why),
-                    "页面": 认屏.认(g), "耗时": round(time.time() - t0, 2)}
+                    "页面": 认屏.认(g), "耗时": round(time.time() - t0, 2),
+                    "页迹": 页迹}
     结束 = 认屏.认(g)
     说("完成 %d 步，用时 %.2fs，停在「%s」" % (len(序列), time.time() - t0, 结束))
     return {"ok": True, "步": 行, "失败": None, "页面": 结束,
-            "耗时": round(time.time() - t0, 2)}
+            "耗时": round(time.time() - t0, 2), "页迹": 页迹}
 
 
 if __name__ == "__main__":
