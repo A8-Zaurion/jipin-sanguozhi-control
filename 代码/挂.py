@@ -52,101 +52,16 @@ def 写日志(文本, 页=None):
             del 日志[:-800]
     return 日志序[0]
 
-# ---------- 轻量页面指纹（只读 text/label，不截图，约 30ms） ----------
-JS_指纹 = r"""
-(function(){
-  var L = window.frames[1].Laya, out = [], n = 0;
-  function walk(nd, d){
-    if (!nd || d > 40 || n > 20000) return;
-    if (nd.visible === false || nd.alpha === 0) return;
-    n++;
-    if (typeof nd.text === "string" && nd.text) out.push(nd.text.slice(0, 20));
-    else if (typeof nd.label === "string" && nd.label) out.push(nd.label.slice(0, 20));
-    var ch = nd._childs || nd.children;
-    if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d + 1);
-  }
-  walk(L.stage, 0);
-  return JSON.stringify(out);
-})
-"""
-
-
-def _认页面(字集):
-    """用文字组合判断当前在哪一屏（纯字符串匹配，几乎零成本）"""
-    k = set(字集)
-
-    def 含(*ws):
-        return all(w in k for w in ws)
-
-    def 有(w):
-        return any(w in x for x in k)
-
-    if 有("进入游戏"):
-        return "登录页"
-    if 有("升级铸币厂") or 有("升级农庄") or 有("升级官邸") or 有("有空闲的建筑队列"):
-        return "建筑升级面板"
-    if 有("任意铸币厂") or 有("任意农庄"):
-        return "官邸升级面板"
-    if 有("政务奖励") or 有("今日剩余次数"):
-        return "政务页"
-    if 有("章节奖励") or 有("章节任务"):
-        return "章节任务面板"
-    if 有("下一战") or 有("撤退"):
-        return "战斗"
-    if 有("剩余挑战次数") or 有("刷新对手"):
-        return "群雄列表"
-    if 有("演武场") and 有("探险"):
-        return "征战页"
-    if 有("已招募") or 有("未招募"):
-        return "英雄列表"
-    if 有("武力") and 有("智力") and 有("魅力") and 有("统御"):
-        return "武将详情"
-    if 有("爵位条件") or 有("官邸等级上限"):
-        return "爵位页"
-    if 有("爵位") and 有("幕府") and 有("史册"):
-        return "建筑操作条"
-    if 含("世界", "英雄", "征战", "仓库"):
-        return "主界面"
-    # 世界地图 / 封地主城 都靠"独有的地名或建筑名"判断
-    if 有("马贼") or 有("匈奴斥候") or 有("官渡") or 有("邺城") or 有("邯郸") or 有("村落"):
-        return "世界地图"
-    if 有("官邸") or 有("农庄") or 有("铸币厂") or 有("锯木厂") or 有("步兵营") or 有("骑兵营"):
-        return "封地主城"
-    return "未知"
-
-
+# ---------- 轻量页面指纹（规则在 认屏.py 里，只此一份） ----------
 def 刷新状态():
     global 状态
     try:
-        raw = g.eval(JS_指纹.strip() + "()")
-        字集 = json.loads(raw) if raw else []
-        状态 = {"页面": _认页面(字集), "更新于": time.time(), "字数": len(字集)}
+        import 认屏
+        字集 = 认屏.字面(g)
+        状态 = {"页面": 认屏.认集(字集), "更新于": time.time(), "字数": len(字集)}
     except Exception:
         pass
     return 状态
-
-
-def 查尺寸(强制=False):
-    """定期抽查窗口尺寸：左总拖一下窗口，坐标就全废了（以前只能重开服务）。
-
-    10 秒最多查一次，一次 eval 约 10ms，代价可以忽略；变了就重标并写日志。
-    """
-    import 坐标
-    if not 强制 and time.time() - 尺寸检查[0] < 10:
-        return False
-    尺寸检查[0] = time.time()
-    try:
-        if not 坐标.尺寸变了(g):
-            return False
-        print("[挂] 窗口尺寸变了，重新标定坐标…", flush=True)
-        写日志("窗口尺寸变了 → 重新标定坐标")
-        坐标.标定(g, 静默=False)
-        写日志("坐标已重标 ×%.4f 偏(%.1f,%.1f)"
-              % (坐标.快照()["sx"], 坐标.快照()["ox"], 坐标.快照()["oy"]))
-        return True
-    except Exception as e:
-        print("[挂] 重标失败：%s" % e, flush=True)
-        return False
 
 
 # ---------- 操作分发 ----------
