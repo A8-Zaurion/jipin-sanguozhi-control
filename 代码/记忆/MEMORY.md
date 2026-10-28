@@ -1934,3 +1934,34 @@ g = 服.接(); 找字.自标定(g)
 ### 待真机校准
 - 操作条四按钮的顺序（默认最左是升级），第一次真机用 `任务.py 升级 铸币厂 --干跑` 看候选
 - 认屏对"真实政务页/章节面板"的判定是否准（规则是照实测文字写的，应该没问题）
+
+## 81. 启动链路修复（2026-10-28 10:45，左总问"怎么点开游戏/怎么挂 hook"）
+
+结果：**启动.bat 之前是坏的**，两步都过不去。已修好并实测通过。
+
+### 坏在哪
+1. `start_channel.py` 要求 `代码/客户端.py` —— 这个文件在目录精简时就被删了（从没进过 git），
+   所以 启动.bat → 启动.py → start_channel.py 第 41 行直接 `[错误] 目录里找不到 客户端.py` 退出。
+2. `守护.py` 里 `SVC_DIR = os.path.join(HERE, "WMPFDebugger")` —— 它假设 WMPFDebugger 跟自己同级。
+   目录合并后 守护.py 在 `代码\`，WMPFDebugger 在项目根 → CreateProcess 报
+   `NotADirectoryError [WinError 267] 目录名称无效`，注入器根本起不来。
+   （之前的 62000 能通，是更早的旧目录结构下起着的进程，一直没重启过。）
+
+### 怎么修的
+- `start_channel.py` 只起 `守护.py`；删掉 客户端.py 的依赖。
+  保活不需要它：挂.py 本身就是永不重建的 CDP 长连接。（多一个客户端反而添乱）
+- `守护.py` 改成 `_找注入器()`：先看同级，再看上一层，找到含 WMPFDebugger 的那层。
+- `start_channel.py` 加了"62000 已通则不重复注入"，避免双注入。
+
+### 实测（10:43）
+- `守护.py` 起 → tsx 启动 → `[frida] script loaded, WMPF version: 25819, pid: 22584`
+- `已注入 pid=22584`，`proxy server running on ws://localhost:62000`
+- 62000 / 9421 都在听；此时 62000 的 WS 能连上但不回 CDP 应答 —— **正常**，
+  因为 9421 还在 `waiting for miniapp to connect`，要等小程序打开才有 target。
+
+### 正确顺序（重要）
+1. 先起通道（启动.bat 第一步 / 或直接 python 代码\守护.py）
+2. 等它打印 `已注入 pid=`（frida 注入成功）
+3. **再去微信打开小程序** → 9421 收到 miniapp → 62000 才有 target
+4. 最后起常驻服务（启动.bat 第二步）—— 它要在游戏有画面之后才连得上，
+   否则会卡在 CDP 握手（TCP 通但没 target，eval 一直等）

@@ -39,7 +39,22 @@ class PROCESSENTRY32(ctypes.Structure):
 
 k32 = ctypes.windll.kernel32
 HERE = os.path.dirname(os.path.abspath(__file__))
-SVC_DIR = os.path.join(HERE, "WMPFDebugger")
+
+
+def _找注入器():
+    """WMPFDebugger 在哪：先看同级，再看上一层。
+
+    目录合并后本文件在 代码\\ 里，而 WMPFDebugger\\ 在项目根 —— 老代码只找同级，
+    于是 CreateProcess 报 WinError 267（目录名称无效），通道根本起不来。
+    """
+    for 基 in (HERE, os.path.dirname(HERE)):
+        p = os.path.join(基, "WMPFDebugger")
+        if os.path.isdir(p):
+            return p
+    return os.path.join(HERE, "WMPFDebugger")      # 找不到就原样返回，让报错暴露出来
+
+
+SVC_DIR = _找注入器()
 LOG = os.path.join(HERE, "记忆", "hook守护.log")
 READY_MARK = "you can now open any miniapps"
 
