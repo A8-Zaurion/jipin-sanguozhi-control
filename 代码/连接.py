@@ -86,7 +86,9 @@ class Game:
         self.禁点区 = []
         self.拦截数 = 0
         self.拦截记录 = []
-        self.视口 = None          # 最近一次截图得到的 CSS 尺寸 (w, h)
+        self._待读 = 0            # 发出去还没读的回包条数（节流抽空用）
+        self.视口 = None          # 浏览器视口 (w,h)，由 坐标.标定 写入，仅展示用
+        self.截图CSS = None       # 最近一次截图的 CSS 尺寸，仅展示用
         self.归一 = True          # 关掉就按原始坐标点（排查用）
 
     def 换算(self, x, y):
@@ -294,6 +296,16 @@ class Game:
             raise DegradeError("eval 连续失败 3 次（降级 Computer Use）")
         raise RuntimeError("eval 失败: %s" % last)
 
+    def _确保标定(self):
+        """没标定就不许点：拿默认系数盲点会整体偏几十像素，比报错更糟。"""
+        import 坐标
+        if 坐标.就绪():
+            return
+        try:
+            坐标.标定(self, 静默=True)
+        except Exception as e:
+            raise RuntimeError("坐标还没标定（游戏画面没出来？），拒绝盲点：%s" % e)
+
     def _即发(self, method, params=None):
         """发出去就返回，**不等回包**。
 
@@ -310,7 +322,28 @@ class Game:
         if self.session:
             m["sessionId"] = self.session
         ws.send_json(m)
+        # 不等回包，但也不能永远不读：攒够 60 条就顺手抽空一次，
+        # 否则连点几百下会把 TCP 缓冲塞满，send 卡住（而且内存只涨不降）。
+        self._待读 += 1
+        if self._待读 >= 60:
+            self._待读 = 0
+            self._抽空()
         return ws._id
+
+    def _抽空(self, 最多=80, 每条=0.02):
+        """把已经发出去、迟到的回包读掉丢掉（只读，不影响正在等的请求）。"""
+        ws = self.ws
+        if not ws:
+            return 0
+        数 = 0
+        try:
+            while 数 < 最多:
+                if ws.recv_json(want_id=None, timeout=每条) is None:
+                    break
+                数 += 1
+        except Exception:
+            pass
+        return 数
 
     def tap(self, x, y, hold_ms=80, 后等=0.2, 允许禁区=False):
         """Laya 只认 touch，不认 mouse（已实测）。
@@ -318,6 +351,7 @@ class Game:
         入参 (x, y) 是**舞台坐标**；换算只在这里做一次（坐标.转），外面谁都不用换。
         发完不等回包，一次点击 ≈ hold_ms（以前是 3700ms）。
         """
+        self._确保标定()
         import 坐标
         cx, cy = 坐标.转(x, y)
         # 保留小数：CDP 收浮点，整数化会再丢 1~2 个舞台像素（实测 509→507）
@@ -341,6 +375,7 @@ class Game:
         import 坐标
         if not self.ws:
             raise ConnectionError("未连接")
+        self._确保标定()
         换算后 = []
         for it in 点列:
             cx, cy = 坐标.转(it[0], it[1])
@@ -367,6 +402,7 @@ class Game:
 
     def 拖拽(self, x1, y1, x2, y2, 步数=12, 每步=0.016, 后等=0.0):
         """地图拖拽：touchStart → 多点 touchMove → touchEnd。入参是舞台坐标。"""
+        self._确保标定()
         import 坐标
         x1, y1 = 坐标.转(x1, y1)
         x2, y2 = 坐标.转(x2, y2)
@@ -413,7 +449,9 @@ class Game:
                         from PIL import Image as _Im
                         import io as _io
                         with _Im.open(_io.BytesIO(raw)) as _im:
-                            self.视口 = (_im.size[0] / 2.0, _im.size[1] / 2.0)
+                            # 单独存截图尺寸，**不要**覆盖 self.视口：
+                            # 视口是浏览器视口，由 坐标.标定 统一管，混用就是以前坐标打架的根源
+                            self.截图CSS = (_im.size[0] / 2.0, _im.size[1] / 2.0)
                     except Exception:
                         pass
                     return raw

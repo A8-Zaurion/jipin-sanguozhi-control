@@ -26,10 +26,13 @@ _态 = {
     "sx": 0.6422,     # 舞台 x → CSS x
     "sy": 0.6422,     # 舞台 y → CSS y
     "ox": 0.0,        # CSS x 偏移
-    "oy": 0.0,        # CSS y 偏移（顶部微信标题栏，约 57）
+    "oy": 0.0,        # CSS y 偏移（顶部微信标题栏，约 45）
     "SW": 640.0,      # 舞台宽
     "SH": 1085.0,     # 舞台高
     "截比": 2.0,      # 截图像素 / CSS
+    "视口W": 0.0,     # 标定时的 innerWidth（用来发现窗口尺寸变了）
+    "视口H": 0.0,
+    "可靠": False,    # 标题栏偏移是否经截图确认过
     "就绪": False,
     "来源": "默认",
 }
@@ -84,20 +87,25 @@ def 舞台():
     return (_态["SW"], _态["SH"])
 
 
-def 标定(g, 静默=True):
+def 标定(g, 静默=True, 允许无截图=False):
     """算一次换算常量并存全局。整个过程约 250ms（含一次截图），启动时调一次即可。
 
     优先级：
       · g 是客户端代理（有 几何()）→ 直接用常驻进程算好的常量，绝不自己重算
       · g 是真实连接 → 从画布/iframe 几何算，并用截图高度校验标题栏偏移
+
+    ⚠ 以前截图失败会静默走 oy=0，结果整屏点偏 45 CSS（≈78 舞台像素），而且"就绪=True"
+      没人发现。现在改成：拿不到截图就抛异常让上层重试（默认），确实拿不到才允许无截图。
     """
     # 客户端：问常驻进程要，保证两个进程用同一套系数
     if hasattr(g, "几何"):
         try:
             d = g.几何()
             if d and d.get("就绪"):
-                return _存({k: d[k] for k in ("sx", "sy", "ox", "oy", "SW", "SH", "截比")},
-                           "常驻进程")
+                # 用 get 兜底：老版本常驻进程没有新字段时也不至于 KeyError
+                取 = {k: d.get(k, _态[k]) for k in ("sx", "sy", "ox", "oy", "SW", "SH",
+                                                    "截比", "视口W", "视口H", "可靠")}
+                return _存(取, d.get("来源", "常驻进程"))
         except Exception:
             pass
         return 快照()
@@ -108,6 +116,10 @@ def 标定(g, 静默=True):
 
     cw, ch = float(d["canvas"]["w"]), float(d["canvas"]["h"])
     sw, sh = float(d["stage"][0]), float(d["stage"][1])
+    # 画布没布局好时给 0 —— 这时候标定出来的系数是垃圾，必须拒绝
+    if cw < 10 or ch < 10 or sw < 10 or sh < 10:
+        raise RuntimeError("画布/舞台尺寸异常：画布 %.0fx%.0f 舞台 %.0fx%.0f（游戏还没画出来？）"
+                           % (cw, ch, sw, sh))
     sx, sy = cw / sw, ch / sh                                # 舞台 → CSS
     ox = float(d["iframe"]["x"]) + float(d["canvas"]["x"])
     oy_几何 = float(d["iframe"]["y"]) + float(d["canvas"]["y"])
@@ -115,36 +127,73 @@ def 标定(g, 静默=True):
     # 顶部标题栏：微信把画布往下推了一段，但 iframe 的 rect 有时不含这段（实测 rect.y=0）。
     # 这种情况下用"截图高 − 画布高"补，这是经过实测点中验证的（截图坐标 = 设备坐标）。
     oy = oy_几何
-    截高 = None
     截比 = 2.0
+    可靠 = False
     try:
         import io
         from PIL import Image
         with Image.open(io.BytesIO(g.截图(fmt="jpeg", quality=25))) as im:
             px_w, px_h = im.size
-        截比 = px_w / float(d["inner"][0]) if d["inner"][0] else 2.0
+        if px_w < 10 or px_h < 10:
+            raise RuntimeError("截图尺寸异常 %dx%d" % (px_w, px_h))
+        # 截比 = 设备像素 / 视口CSS = dpr（实测 740/370 = 2.0，精确）。
+        # 不要用 px_w/画布宽：画布比视口窄 1px（370 vs 369），那样算出来是 2.0054，
+        # 会把"1px 边距"当成缩放，右侧累计偏 2px。innerW 拿不到才退回画布宽。
+        截比 = px_w / float(d["inner"][0]) if float(d["inner"][0]) > 0 else px_w / cw
         截高 = px_h / 截比
+        可靠 = True
         if oy_几何 < 4.0 and (截高 - ch) > 4.0:
             oy = 截高 - ch
-    except Exception:
-        pass
+    except Exception as e:
+        if not 允许无截图:
+            raise RuntimeError("标定需要一次截图确认顶部标题栏，但截图失败：%s" % e)
+        oy = 0.0
 
     r = _存({"sx": sx, "sy": sy, "ox": ox, "oy": oy,
-             "SW": sw, "SH": sh, "截比": 截比}, "画布实测")
+             "SW": sw, "SH": sh, "截比": 截比,
+             "视口W": float(d["inner"][0]), "视口H": float(d["inner"][1]),
+             "可靠": 可靠}, "画布实测")
 
-    # 让老代码仍能读到视口（只做展示，不参与换算）
-    try:
-        g.视口 = (float(d["inner"][0]), float(d["inner"][1]))
-    except Exception:
-        pass
+    # 让老代码仍能读到视口（只做展示，不参与换算）。
+    # 客户端（服.代理）不写：给代理设属性要多一次 socket 往返，纯浪费。
+    if not hasattr(g, "几何"):
+        try:
+            g.视口 = (float(d["inner"][0]), float(d["inner"][1]))
+        except Exception:
+            pass
 
     if not 静默:
         print("[坐标] 舞台 %.0fx%.0f → CSS ×%.4f/%.4f 偏(%.1f,%.1f)  "
-              "画布 %.0fx%.0f  标题栏 %.1f  截图比 ×%.1f"
-              % (sw, sh, sx, sy, ox, oy, cw, ch, oy, 截比), flush=True)
+              "画布 %.0fx%.0f  标题栏 %.1f  截图比 %.3f%s"
+              % (sw, sh, sx, sy, ox, oy, cw, ch, oy, 截比,
+                 "" if 可靠 else "  ⚠ 未经验证"), flush=True)
         if abs(sx - sy) > 0.01:
             print("[坐标] ⚠ 两轴系数不等（%.4f vs %.4f），标定可能有误" % (sx, sy), flush=True)
+        if not 可靠:
+            print("[坐标] ⚠ 没截到图，标题栏偏移按 0 处理；"
+                  "若实际有标题栏，点击会整体偏下约 %.0f 舞台像素"
+                  % (45.0 / (sx or 0.5766)), flush=True)
     return r
+
+
+def 尺寸变了(g):
+    """窗口尺寸变了没有（1 次 eval，约 10ms）。变了就必须重标，否则整屏点偏。
+
+    常驻进程每 10 秒抽查一次；客户端不用调。
+    """
+    if not _态["就绪"] or not _态["视口W"]:
+        return True
+    try:
+        v = str(g.eval("window.innerWidth + ',' + window.innerHeight"))
+        w, h = [float(x) for x in v.split(",")]
+    except Exception:
+        return False            # 读不到就当没变，不折腾
+    return abs(w - _态["视口W"]) > 0.5 or abs(h - _态["视口H"]) > 0.5
+
+
+def 越界(x, y, 边距=0):
+    """舞台坐标是否在舞台外（诊断用；不拦截，因为有些按钮框会略微超界但仍然可点）"""
+    return not (边距 <= x <= _态["SW"] - 边距 and 边距 <= y <= _态["SH"] - 边距)
 
 
 def 转(x, y):

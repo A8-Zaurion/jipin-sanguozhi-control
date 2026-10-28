@@ -50,21 +50,28 @@ def _亮(a, cx, cy, 半=9):
 
     截图像素 = 设备 CSS × 截比，所以这里必须换算一次；这是全项目**唯一**允许
     把舞台坐标换到像素的地方（纯读，不影响点击）。
+    返回 None = 这个点已经出画布（底部黑边/标题栏），采样没有意义，调用方应放行。
     """
     import 坐标
     s = 坐标.快照()
     px, py = 坐标.转(cx, cy)
+    # 画布范围外的点采样一定是黑，直接说"不知道"，别拿黑点当"不像按钮"去误拦
+    if px < 0 or py < s["oy"] or py > s["oy"] + s["sy"] * s["SH"] \
+            or px > s["ox"] + s["sx"] * s["SW"]:
+        return None
     x, y = int(px * s["截比"]), int(py * s["截比"])
     h, w = a.shape[0], a.shape[1]
     if not (0 <= x < w and 0 <= y < h):
-        return (0, 0, 0)
+        return None
     p = a[max(0, y - 半):y + 半, max(0, x - 半):x + 半]
     if p.size == 0:
-        return (0, 0, 0)
+        return None
     return tuple(int(v) for v in p.reshape(-1, 3).mean(axis=0))
 
 
 def _像按钮(c):
+    if c is None:
+        return True          # 采不到（出画布）就当它是按钮，别误拦
     r, gg, b = c
     return (r > 120 and gg > 95 and b < 175) or (r + gg + b) > 430
 
@@ -92,8 +99,9 @@ def 点(g, 标签, 序=0, 必须可见=True):
     if 安全.危险(g):
         print("    ⛔ 危险页（充值/支付），拒绝点击「%s」" % 标签)
         return False
-    前 = [h["label"] for h in 钮.列(g)]
-    候 = [h for h in 钮.列(g) if h["label"] == 标签]
+    列 = 钮.列(g)                       # 只列一次（以前列两遍，白花一次 eval）
+    前 = [h["label"] for h in 列]
+    候 = [h for h in 列 if h["label"] == 标签]
     if 序 >= len(候):
         print("    ✗ 当前页面没有「%s」" % 标签)
         return False
@@ -104,12 +112,18 @@ def 点(g, 标签, 序=0, 必须可见=True):
             print("    ⚠ 「%s」位置像素 %s 不像按钮，先不点（多半是隐藏副本）" % (标签, c))
             return False
     g.tap(h["cx"], h["cy"], hold_ms=110, 后等=0)
-    time.sleep(1.5)
+    # 轮询等按钮列表变化（固定 sleep 1.5s 太慢：实测生效只要 150~300ms）
+    后 = 前
+    t0 = time.time()
+    while time.time() - t0 < 1.5:
+        time.sleep(0.05)
+        后 = [h2["label"] for h2 in 钮.列(g)]
+        if 后 != 前:
+            break
     if 安全.危险(g):
         print("    ⛔ 点完进了危险页，立刻退出")
         安全.退出(g)
         return False
-    后 = [h2["label"] for h2 in 钮.列(g)]
     if 后 != 前:
         print("    ✓ 「%s」生效（按钮 %d→%d）" % (标签, len(前), len(后)))
         return True

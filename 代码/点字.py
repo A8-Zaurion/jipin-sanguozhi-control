@@ -92,15 +92,22 @@ JS = r"""
   }
 
   // ---- 1) 收集文字节点，同时记住"往上第一个可点的祖先" ----
+  // ⚠ 必须同时看 text 和 label：Laya 的 Button 把文字放在 label 里，
+  //   只读 text 会"看不见按钮"（钮.py 早就踩过这个坑，点字这里以前也漏了）。
+  //   同一个节点 text 和 label 可能相同，所以每个节点只判一次，不做双重入列。
   var 精确 = [], 模糊 = [];
   function walk(n, d, 可点祖先){
     if (!n || d > 40) return;
     if (!有效(n)) return;
     var 本可点 = 可点(n) ? n : 可点祖先;
-    var t = n.text;
-    if (typeof t === "string" && t){
-      if (t === kw) 精确.push({文: t, 目标: 本可点 || n, 自身: n});
-      else if (t.indexOf(kw) >= 0) 模糊.push({文: t, 目标: 本可点 || n, 自身: n});
+    var t = (typeof n.text === "string") ? n.text : "";
+    var lb = (typeof n.label === "string") ? n.label : "";
+    var 命中文 = "";
+    if (t && t.indexOf(kw) >= 0) 命中文 = t;
+    else if (lb && lb.indexOf(kw) >= 0) 命中文 = lb;
+    if (命中文){
+      var it = {文: 命中文, 目标: 本可点 || n, 自身: n, 来源: (命中文 === t ? "text" : "label")};
+      if (命中文 === kw) 精确.push(it); else 模糊.push(it);
     }
     var ch = n._childs || n.children;
     if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d+1, 本可点);
@@ -144,7 +151,7 @@ JS = r"""
 
   return JSON.stringify({
     ok: true,
-    文字: it.文, 精确: it.文 === kw,
+    文字: it.文, 精确: it.文 === kw, 来源: it.来源,
     类: (目标.constructor && 目标.constructor.name) || "?",
     框: [Math.round(r[0]*10)/10, Math.round(r[1]*10)/10,
          Math.round(r[2]*10)/10, Math.round(r[3]*10)/10],
@@ -152,6 +159,8 @@ JS = r"""
     可点: 可点(目标), 遮挡: 遮挡, 屏外: 用屏外,
     透明度: Math.round(有效alpha * 100) / 100,
     顶层类: 顶层 ? ((顶层.constructor && 顶层.constructor.name) || "?") : "",
+    顶层可点: 顶层 ? 有事件(顶层) : false,
+    顶层全屏: 顶层 ? 是容器(顶层) : false,
     总数: 列表.length
   });
 })
@@ -171,18 +180,21 @@ def _指纹(g):
     return 找字.指纹(g)
 
 
-def _等变化(g, 前, 超时, 期望, 间隔=0.05):
+def _等变化(g, 前, 超时, 期望, 间隔=0.05, 自变=False):
     """点后校验：轮询指纹，等到"状态真的变了"或"期望文字出现"。返回 (成功, 说明)
 
-    变化还要"稳得住"：再读一次，如果又变回点击前的样子（动画抖动/瞬时高亮），
-    就不算成功 —— 这是防"假通过"的第二道锁。
+    两道保险：
+      1. 变化要"稳得住"：再读一次，如果又变回点击前的样子（动画抖动/瞬时高亮），不算成功。
+      2. 如果界面本来就在自己变（倒计时之类），变化不能证明是点击造成的 → 如实标注，
+         不硬说成功（除非调用方给了 期望 这种与点击强相关的判据）。
     """
     import 找字
     t0 = time.time()
     while time.time() - t0 < 超时:
         if 期望:
             words = [期望] if isinstance(期望, str) else list(期望)
-            if all(找字.找(g, w, 上限=1) for w in words):
+            # 用 点字.找 判定，这样 label 型按钮（文字在 label 里）也算数
+            if all(找(g, w).get("ok") for w in words):
                 return (True, "出现「%s」" % "/".join(words))
         else:
             今 = _指纹(g)
@@ -190,19 +202,33 @@ def _等变化(g, 前, 超时, 期望, 间隔=0.05):
                 time.sleep(0.09)
                 if _指纹(g) == 前:
                     return (False, "变化是瞬时的（又变回去了）")
+                if 自变:
+                    return (True, "界面变化 %s→%s（但界面本来就在动，未证实是点击造成）"
+                            % (前[0], 今[0]))
                 return (True, "界面变化 %s→%s" % (前[0], 今[0]))
         time.sleep(间隔)
-    return (False, "等了 %.1fs 界面没变" % 超时)
+    # 超时后再宽限一次：有些按钮响应慢（服务端确认/网络），0.8s 不够就白判失败
+    time.sleep(0.25)
+    if 期望:
+        words = [期望] if isinstance(期望, str) else list(期望)
+        if all(找(g, w).get("ok") for w in words):
+            return (True, "出现「%s」（宽限期内）" % "/".join(words))
+    elif _指纹(g) != 前:
+        return (True, "宽限期后才变化")
+    return (False, "等了 %.1fs 界面没变" % (超时 + 0.25))
 
 
 def _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms=110):
     """真正的点击 + 后校验。cx, cy 是舞台坐标。"""
-    前 = _指纹(g) if 验证 else None
-    g.tap(cx, cy, hold_ms=hold_ms, 后等=0)
     if not 验证:
+        g.tap(cx, cy, hold_ms=hold_ms, 后等=0)
         time.sleep(0.12)
         return (True, "未校验")
-    ok, 说明 = _等变化(g, 前, 超时, 期望)
+    前 = _指纹(g)
+    time.sleep(0.06)
+    自变 = (_指纹(g) != 前)      # 界面本来就在动？（倒计时、动画）
+    g.tap(cx, cy, hold_ms=hold_ms, 后等=0)
+    ok, 说明 = _等变化(g, 前, 超时, 期望, 自变=自变)
     return (ok, 说明)
 
 
@@ -212,6 +238,11 @@ def 点(g, 文字, 序号=0, 验证=True, 超时=0.8, 期望=None, 允许模糊=
 
     成功 = 点击前校验全过 + 点击后游戏状态确实变了。失败直接返回原因，
     **绝不换坐标重试**（盲试正是以前点开充值页、点空的原因）。
+
+    · 序号 是「屏内候选」里的序号：屏幕外的隐藏页副本会先被过滤掉，
+      所以同名多处时 序号=1 指的是屏幕上第 2 个，不是 UI 树里第 2 个。
+    · 文字同时匹配 text 和 label（Laya 的 Button 文字放在 label 里）。
+    · 超时到点后还会宽限 0.25s 再复核一次（有些按钮要等服务端确认）。
     """
     d = 找(g, 文字, 序号)
     if not d.get("ok"):

@@ -33,6 +33,7 @@ import traceback
 g = None
 锁 = threading.Lock()
 状态 = {"页面": "未知", "更新于": 0, "字数": 0}
+尺寸检查 = [0.0]      # 上次检查窗口尺寸的时间（节流用）
 
 # ---------- 实时日志流（给 终端.py 看的） ----------
 日志 = []
@@ -125,6 +126,29 @@ def 刷新状态():
     return 状态
 
 
+def 查尺寸(强制=False):
+    """定期抽查窗口尺寸：左总拖一下窗口，坐标就全废了（以前只能重开服务）。
+
+    10 秒最多查一次，一次 eval 约 10ms，代价可以忽略；变了就重标并写日志。
+    """
+    import 坐标
+    if not 强制 and time.time() - 尺寸检查[0] < 10:
+        return False
+    尺寸检查[0] = time.time()
+    try:
+        if not 坐标.尺寸变了(g):
+            return False
+        print("[挂] 窗口尺寸变了，重新标定坐标…", flush=True)
+        写日志("窗口尺寸变了 → 重新标定坐标")
+        坐标.标定(g, 静默=False)
+        写日志("坐标已重标 ×%.4f 偏(%.1f,%.1f)"
+              % (坐标.快照()["sx"], 坐标.快照()["ox"], 坐标.快照()["oy"]))
+        return True
+    except Exception as e:
+        print("[挂] 重标失败：%s" % e, flush=True)
+        return False
+
+
 # ---------- 操作分发 ----------
 def 执行(req):
     op = req.get("op")
@@ -132,6 +156,7 @@ def 执行(req):
         return {"ok": True, "pid": id(g) % 100000}
     if op == "tap":
         前页 = 状态.get("页面", "?")
+        查尺寸()
         # 收到的 x,y 是**舞台坐标**；g.tap 内部换算一次（坐标.转），这里不换
         g.tap(req["x"], req["y"], hold_ms=req.get("hold_ms", 100), 后等=req.get("后等", 0))
         if req.get("刷新", True):
@@ -151,6 +176,11 @@ def 执行(req):
         import 坐标
         if not 坐标.就绪():
             坐标.标定(g)
+        return {"ok": True, "几何": 坐标.快照()}
+    if op == "重标":
+        import 坐标
+        坐标.标定(g, 静默=False)
+        尺寸检查[0] = time.time()
         return {"ok": True, "几何": 坐标.快照()}
     if op == "写日志":
         n = 写日志(req.get("文本", ""))
@@ -175,6 +205,7 @@ def 执行(req):
                步数=req.get("步数", 10), 每步=req.get("每步", 0.03), 后等=req.get("后等", 1.0))
         return {"ok": True}
     if op == "set":
+        # 【已废弃】坐标系统一后 视口/基准 不再参与换算，仅为老客户端兼容保留。
         for k in ("视口", "基准"):
             if k in req:
                 v = req[k]
@@ -183,6 +214,7 @@ def 执行(req):
                 "视口": list(g.视口) if getattr(g, "视口", None) else None,
                 "基准": list(g.基准) if getattr(g, "基准", None) else None}
     if op == "状态":
+        查尺寸()
         s = 刷新状态()
         return {"ok": True, "状态": s,
                 "视口": list(g.视口) if getattr(g, "视口", None) else None,
@@ -250,15 +282,17 @@ def 主():
     # 标定一次，换算常量存本进程全局：客户端点击只送舞台坐标，这里换一次就发出去
     try:
         import 坐标
-        for i in range(20):
+        for i in range(12):
             try:
-                坐标.标定(g, 静默=False)
+                # 前 8 次严格（拿不到截图就重试，避免标题栏未知导致整屏偏 78 像素）
+                坐标.标定(g, 静默=(i > 0), 允许无截图=(i >= 8))
                 break
             except Exception as e:
-                print("[挂] 等游戏画面就绪再标定…(%s)" % str(e)[:60], flush=True)
+                print("[挂] 等游戏画面就绪再标定…第 %d 次 (%s)" % (i + 1, str(e)[:70]),
+                      flush=True)
                 time.sleep(2)
     except Exception as e:
-        print("[挂] ⚠ 标定失败（%s），点击会按 1:1 发送，需重开" % e, flush=True)
+        print("[挂] ⚠ 标定失败（%s），点击会按 1:1 发送" % e, flush=True)
     刷新状态()
     print("[挂] 当前页面：%s" % 状态["页面"], flush=True)
 

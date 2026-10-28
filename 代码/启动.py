@@ -31,6 +31,31 @@ def 端口通(port, 超时=0.4):
         s.close()
 
 
+def 常驻活着():
+    """62002 上有服务在跑 ≠ 它还能干活。
+
+    常驻进程握着一条 CDP 长连接；如果游戏/调试通道重启过，那条连接已经死了，
+    但进程还占着 62002，于是新服务会被"防双开"挡掉 —— 表现就是"怎么点都没反应"。
+    所以这里真的问它一句，答不上来就先停掉，让新服务接管。
+    """
+    import json as _json
+    try:
+        s = socket.create_connection(("127.0.0.1", 62002), timeout=3)
+        s.sendall((_json.dumps({"op": "eval", "js": "1+1"}) + "\n").encode())
+        s.settimeout(6)
+        buf = b""
+        while b"\n" not in buf:
+            d = s.recv(4096)
+            if not d:
+                break
+            buf += d
+        s.close()
+        r = _json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+        return bool(r.get("ok")) and r.get("ret") == 2
+    except Exception:
+        return False
+
+
 def 开窗口(标题, 命令, 最小化=False):
     旗 = subprocess.CREATE_NEW_CONSOLE
     if 最小化:
@@ -56,7 +81,16 @@ def 主():
 
     # 2) 常驻服务
     if 端口通(62002):
-        print("  [2/3] 常驻服务已在跑（62002），跳过")
+        if 常驻活着():
+            print("  [2/3] 常驻服务在跑且正常（62002），跳过")
+        else:
+            print("  [2/3] 常驻服务还在，但里面的游戏连接已经断了 → 换掉它 …")
+            try:
+                subprocess.run(["python", "挂.py", "停"], cwd=本目录, timeout=8)
+            except Exception:
+                pass
+            time.sleep(1.5)
+            开窗口("常驻服务(别关)", ["cmd", "/k", "chcp 65001 >nul && python 挂.py"], 最小化=True)
     else:
         print("  [2/3] 打开常驻服务 …（会最小化到任务栏）")
         开窗口("常驻服务(别关)", ["cmd", "/k", "chcp 65001 >nul && python 挂.py"], 最小化=True)
