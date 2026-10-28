@@ -1,0 +1,229 @@
+# -*- coding: utf-8 -*-
+"""
+挂.py —— 常驻服务端：CDP 连接只建一次，全程不断开。
+
+为什么要有它（2026-10-28 09:05 左总指出瓶颈）：
+  以前每条命令都是「连接 → 操作 1~2 下 → 断开」，游戏里开着的面板一断开就丢，
+  于是每步都要从头重走路径（开铸币厂面板今天走了 3 遍），98% 时间耗在重复定位上。
+
+改成：
+  本进程一直挂着 CDP 连接 + 一个本地 socket 服务（127.0.0.1:62002）。
+  客户端（服.py）每次只发一条命令过来，毫秒级往返，**游戏侧连接永不重建**。
+  面板开着就接着操作，不用重走路径。
+
+同时维护页面状态机：
+  每次 tap 之后自动用轻量指纹（读全部 text/label，约 30ms）更新 状态，
+  客户端可以直接问「现在在哪一屏」，下一个动作基于它继续。
+
+启动
+  python 挂.py         # 前台运行（占住窗口）
+停止
+  python 挂.py 停
+"""
+import json
+import socket
+import sys
+import threading
+import time
+import traceback
+
+端口 = 62002
+游戏端口 = 62000
+
+g = None
+锁 = threading.Lock()
+状态 = {"页面": "未知", "更新于": 0, "字数": 0}
+
+# ---------- 轻量页面指纹（只读 text/label，不截图，约 30ms） ----------
+JS_指纹 = r"""
+(function(){
+  var L = window.frames[1].Laya, out = [], n = 0;
+  function walk(nd, d){
+    if (!nd || d > 40 || n > 20000) return;
+    if (nd.visible === false || nd.alpha === 0) return;
+    n++;
+    if (typeof nd.text === "string" && nd.text) out.push(nd.text.slice(0, 20));
+    else if (typeof nd.label === "string" && nd.label) out.push(nd.label.slice(0, 20));
+    var ch = nd._childs || nd.children;
+    if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d + 1);
+  }
+  walk(L.stage, 0);
+  return JSON.stringify(out);
+})
+"""
+
+
+def _认页面(字集):
+    """用文字组合判断当前在哪一屏（纯字符串匹配，几乎零成本）"""
+    k = set(字集)
+
+    def 含(*ws):
+        return all(w in k for w in ws)
+
+    def 有(w):
+        return any(w in x for x in k)
+
+    if 有("进入游戏"):
+        return "登录页"
+    if 有("升级铸币厂") or 有("升级农庄") or 有("升级官邸") or 有("有空闲的建筑队列"):
+        return "建筑升级面板"
+    if 有("任意铸币厂") or 有("任意农庄"):
+        return "官邸升级面板"
+    if 有("政务奖励") or 有("今日剩余次数"):
+        return "政务页"
+    if 有("章节奖励") or 有("章节任务"):
+        return "章节任务面板"
+    if 有("下一战") or 有("撤退"):
+        return "战斗"
+    if 有("剩余挑战次数") or 有("刷新对手"):
+        return "群雄列表"
+    if 有("演武场") and 有("探险"):
+        return "征战页"
+    if 有("爵位") and 有("幕府") and 有("史册"):
+        return "建筑操作条"
+    if 含("世界", "英雄", "征战", "仓库"):
+        return "主界面"
+    # 世界地图 / 封地主城 都靠"独有的地名或建筑名"判断
+    if 有("马贼") or 有("匈奴斥候") or 有("官渡") or 有("邺城") or 有("邯郸") or 有("村落"):
+        return "世界地图"
+    if 有("官邸") or 有("农庄") or 有("铸币厂") or 有("锯木厂") or 有("步兵营") or 有("骑兵营"):
+        return "封地主城"
+    return "未知"
+
+
+def 刷新状态():
+    global 状态
+    try:
+        raw = g.eval(JS_指纹.strip() + "()")
+        字集 = json.loads(raw) if raw else []
+        状态 = {"页面": _认页面(字集), "更新于": time.time(), "字数": len(字集)}
+    except Exception:
+        pass
+    return 状态
+
+
+# ---------- 操作分发 ----------
+def 执行(req):
+    op = req.get("op")
+    if op == "ping":
+        return {"ok": True, "pid": id(g) % 100000}
+    if op == "tap":
+        g.tap(req["x"], req["y"], hold_ms=req.get("hold_ms", 100), 后等=req.get("后等", 0))
+        if req.get("刷新", True):
+            刷新状态()
+        return {"ok": True, "状态": 状态}
+    if op == "eval":
+        return {"ok": True, "ret": g.eval(req["js"])}
+    if op == "截图":
+        import base64
+        raw = g.截图(fmt=req.get("fmt", "png"), quality=req.get("quality", 80))
+        return {"ok": True, "ret": base64.b64encode(raw).decode()}
+    if op == "call":
+        return {"ok": True, "ret": g._call(req["method"], req.get("params") or {})}
+    if op == "拖拽":
+        g.拖拽(req["x1"], req["y1"], req["x2"], req["y2"],
+               步数=req.get("步数", 10), 每步=req.get("每步", 0.03), 后等=req.get("后等", 1.0))
+        return {"ok": True}
+    if op == "set":
+        for k in ("视口", "基准"):
+            if k in req:
+                v = req[k]
+                setattr(g, k, tuple(v) if isinstance(v, list) else v)
+        return {"ok": True,
+                "视口": list(g.视口) if getattr(g, "视口", None) else None,
+                "基准": list(g.基准) if getattr(g, "基准", None) else None}
+    if op == "状态":
+        s = 刷新状态()
+        return {"ok": True, "状态": s,
+                "视口": list(g.视口) if getattr(g, "视口", None) else None,
+                "基准": list(g.基准) if getattr(g, "基准", None) else None}
+    if op == "刷新状态":
+        return {"ok": True, "状态": 刷新状态()}
+    if op == "退出":
+        # 只 break 连接是不够的：主循环还在 accept，进程不会退（今天就是这样堆积了多个实例）
+        import os
+        threading.Timer(0.2, lambda: os._exit(0)).start()
+        return {"ok": True, "bye": True}
+    return {"ok": False, "err": "未知 op: %s" % op}
+
+
+def 服务客户端(conn):
+    try:
+        buf = b""
+        while True:
+            data = conn.recv(65536)
+            if not data:
+                break
+            buf += data
+            if b"\n" not in buf:
+                continue
+            行, buf = buf.split(b"\n", 1)
+            try:
+                req = json.loads(行.decode("utf-8"))
+            except Exception as e:
+                conn.sendall((json.dumps({"ok": False, "err": "json: %s" % e}) + "\n").encode())
+                continue
+            try:
+                with 锁:
+                    resp = 执行(req)
+            except Exception as e:
+                resp = {"ok": False, "err": "%s | %s" % (e, traceback.format_exc()[-400:])}
+            conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode())
+            if req.get("op") == "退出":
+                break
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def 主():
+    global g
+    import 连接
+    g = 连接.Game(verbose=False)
+    g.port = 游戏端口
+    g.connect()
+    print("[挂] CDP 已连接（端口 %d），此连接全程保持" % 游戏端口, flush=True)
+    刷新状态()
+    print("[挂] 当前页面：%s" % 状态["页面"], flush=True)
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # 防双开：Windows 上 SO_REUSEADDR 会让两个进程同时监听同一端口，
+    # 客户端就会随机连到旧进程（旧代码、旧状态），排查起来极难。
+    # 所以启动前先探一下端口，有人监听就自己退出。
+    探 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    探.settimeout(0.4)
+    try:
+        探.connect(("127.0.0.1", 端口))
+        探.close()
+        print("[挂] 端口 %d 已有服务在跑，本进程退出（避免双开）" % 端口, flush=True)
+        return
+    except Exception:
+        探.close()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 端口))
+    srv.listen(8)
+    print("[挂] 命令服务就绪 127.0.0.1:%d  （python 挂.py 停 可关闭）" % 端口, flush=True)
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=服务客户端, args=(conn,), daemon=True).start()
+
+
+def 停():
+    try:
+        s = socket.create_connection(("127.0.0.1", 端口), timeout=2)
+        s.sendall((json.dumps({"op": "退出"}) + "\n").encode())
+        print(s.recv(200).decode().strip())
+        s.close()
+    except Exception as e:
+        print("停止失败（可能没在运行）：%s" % e)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "停":
+        停()
+    else:
+        主()

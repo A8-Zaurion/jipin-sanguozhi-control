@@ -49,7 +49,9 @@ JS = r"""
   var hit = null, layer = -1;
   for (var i = tops.length - 1; i >= 0; i--){
     var r = pick(tops[i], sx, sy, 0);
-    if (r && !是遮罩(r)) { hit = r; layer = i; break; }
+    // 2026-10-28 08:50：mouseEnabled === false 的节点不接收点击（登录页那两个 640x1136 全屏层就是），
+    // 必须当成"透明"继续往下找，否则会把登录页按钮判成"被遮挡"而永远点不动。
+    if (r && !是遮罩(r) && r.mouseEnabled !== false) { hit = r; layer = i; break; }
   }
   if (!hit) return JSON.stringify({hit: false});
   var info = {hit: true, layer: layer,
@@ -97,11 +99,13 @@ JS_严 = r"""
   var top = null, layer = -1;
   for (var i = tops.length - 1; i >= 0; i--){
     var r = pick(tops[i], sx, sy, 0);
-    if (r) { top = r; layer = i; break; }
+    // 只在"会拦截点击的节点"上停下：mouseEnabled === false 等于透明，继续往下
+    if (r && r.mouseEnabled !== false) { top = r; layer = i; break; }
   }
   if (!top) return JSON.stringify({hit: false});
   var w = top.width || 0, h = top.height || 0;
-  var 遮挡 = (w >= SW * 0.9 && h >= SH * 0.9);      // 最上层是全屏容器 = 这个点被盖住
+  // 真正的"遮挡"= 最上层是会接收点击的全屏容器
+  var 遮挡 = (w >= SW * 0.9 && h >= SH * 0.9);
   var info = {hit: true, layer: layer, 遮挡: 遮挡,
               cls: ((top.constructor && top.constructor.name) || "?"),
               t: (typeof top.text === "string" ? top.text : ""),
