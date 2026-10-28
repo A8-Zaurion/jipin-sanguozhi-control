@@ -99,8 +99,7 @@ def 学(skin, 语义):
 
 
 def 查(g, 语义, 全部=False):
-    """按语义找图标，返回 [(skin, 点x, 点y)]（CSS 坐标）"""
-    import 找字
+    """按语义找图标，返回 [(skin, 舞台x, 舞台y)]（舞台坐标，可直接 tap）"""
     d = _读词典()
     命 = [sk for sk, 义 in d.items() if 义 == 语义]
     if not 命:
@@ -109,8 +108,7 @@ def 查(g, 语义, 全部=False):
     for h in 扫(g):
         for k in 命:
             if k in h["sk"].lower():
-                cx, cy = 找字.转((h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2)
-                出.append((h["sk"], cx, cy))
+                出.append((h["sk"], (h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2))
                 break
     return 出
 
@@ -127,12 +125,13 @@ def 未识别的(g):
 
 
 def 报表(g):
-    import 找字
+    import 坐标
+    SW, SH = 坐标.舞台()
     线 = []
     for h in 扫(g):
-        cx, cy = 找字.转((h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2)
-        if 0 < cx < 424 and 0 < cy < 754:
-            线.append("  %-38s 点(%4d,%4d) %3dx%-3d" % (h["sk"][-38:], cx, cy, h["w"], h["h"]))
+        cx, cy = (h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2
+        if 0 < cx < SW and 0 < cy < SH:
+            线.append("  %-38s 舞台(%4d,%4d) %3dx%-3d" % (h["sk"][-38:], cx, cy, h["w"], h["h"]))
     return "\n".join(线)
 
 

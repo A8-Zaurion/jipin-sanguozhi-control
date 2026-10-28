@@ -11,7 +11,7 @@
 
 用法
   python 点到啥.py              # 反查最近一次点击落在哪
-  python 点到啥.py 400 500      # 先点一下 (400,500) 页面坐标再反查
+  python 点到啥.py 400 500      # 先点一下 截图CSS(400,500) 再反查（这是唯一允许用截图坐标的入口）
 """
 import json
 import sys
@@ -69,9 +69,11 @@ def 主():
         安全.装(g)
         找字.自标定(g)
         if len(sys.argv) >= 3:
+            import 坐标
             cx, cy = int(sys.argv[1]), int(sys.argv[2])
-            g.tap(cx, cy, hold_ms=110, 后等=0.4)
-            print("已点页面坐标(%d,%d)" % (cx, cy))
+            sx, sy = 坐标.反(cx, cy)      # 入参是截图CSS，先换回舞台
+            g.tap(sx, sy, hold_ms=110, 后等=0.4)
+            print("已点截图CSS(%d,%d) = 舞台(%.0f,%.0f)" % (cx, cy, sx, sy))
         d = 反查(g)
         print("最近触摸的舞台坐标 (%s, %s)，命中 %d 个节点" % (d["mx"], d["my"], d["n"]))
         if d.get("texts"):

@@ -11,17 +11,18 @@ import json
 
 
 def 扫(g, cx, cy, 半径=110, 步=14):
-    """以页面 CSS (cx,cy) 为中心做网格 hitTest，返回去重后的可点节点"""
-    import 找字
+    """以舞台 (cx,cy) 为中心做网格 hitTest，返回去重后的可点节点"""
+    import 坐标
     import 命中
     出 = []
     见 = set()
+    SWX, SHY = 坐标.舞台()
     y = cy - 半径
     while y <= cy + 半径:
         x = cx - 半径
         while x <= cx + 半径:
-            if 0 < x < (g.视口[0] if g.视口 else 424) and 0 < y < (g.视口[1] if g.视口 else 754):
-                r = 命中.查页面(g, x, y)
+            if 0 < x < SWX and 0 < y < SHY:
+                r = 命中.查(g, x, y)
                 if r.get("hit"):
                     键 = (r.get("cls"), r.get("t"), r.get("sk"), r.get("w"), r.get("h"),
                           round(r.get("x0", 0)), round(r.get("y0", 0)))
@@ -31,7 +32,7 @@ def 扫(g, cx, cy, 半径=110, 步=14):
                         my = (r.get("y0", 0) + r.get("y1", 0)) / 2.0
                         出.append({"类": r.get("cls"), "文字": r.get("t"), "皮肤": r.get("sk"),
                                    "尺寸": (r.get("w"), r.get("h")), "可点": r.get("ev"),
-                                   "点": 找字.转(mx, my), "层": r.get("layer")})
+                                   "点": (round(mx, 1), round(my, 1)), "层": r.get("layer")})
             x += 步
         y += 步
     出.sort(key=lambda a: a["点"][1])

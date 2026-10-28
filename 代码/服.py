@@ -64,9 +64,14 @@ class 代理:
 
     # ---------- 与 Game 一致的方法 ----------
     def tap(self, x, y, hold_ms=100, 后等=0, 校验=False):
-        self._发({"op": "tap", "x": int(x), "y": int(y),
+        """(x, y) 是**舞台坐标**，换算在常驻进程里做一次。"""
+        self._发({"op": "tap", "x": round(float(x), 2), "y": round(float(y), 2),
                   "hold_ms": int(hold_ms), "后等": float(后等)})
         return True
+
+    def 几何(self):
+        """问常驻进程要换算常量 —— 客户端绝不自己算，保证两边一套系数"""
+        return self._发({"op": "几何"}).get("几何")
 
     def eval(self, js):
         return self._发({"op": "eval", "js": js}).get("ret")
@@ -79,8 +84,8 @@ class 代理:
         return base64.b64decode(r["ret"])
 
     def 拖拽(self, x1, y1, x2, y2, 步数=10, 每步=0.03, 后等=1.0):
-        self._发({"op": "拖拽", "x1": int(x1), "y1": int(y1),
-                  "x2": int(x2), "y2": int(y2), "步数": int(步数),
+        self._发({"op": "拖拽", "x1": round(float(x1), 2), "y1": round(float(y1), 2),
+                  "x2": round(float(x2), 2), "y2": round(float(y2), 2), "步数": int(步数),
                   "每步": float(每步), "后等": float(后等)})
         return True
 

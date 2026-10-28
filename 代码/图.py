@@ -57,12 +57,11 @@ def 列(g, kw=""):
 
 def 点(g, kw, 序=0):
     """按 skin 关键词点图片按钮（用节点自己的中心）"""
-    import 找字
     hs = 列(g, kw)
     if 序 >= len(hs):
         return False
     h = hs[序]
-    x, y = 找字.转((h["x0"] + h["x1"]) / 2.0, (h["y0"] + h["y1"]) / 2.0)
+    x, y = (h["x0"] + h["x1"]) / 2.0, (h["y0"] + h["y1"]) / 2.0   # 舞台坐标
     g.tap(x, y, hold_ms=140, 后等=0)
     return (x, y, h["sk"])
 

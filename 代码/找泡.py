@@ -90,11 +90,13 @@ def 绿泡(g):
         所以用"颜色连通块 + 尺寸筛选"就能稳定拿到中心点。
     实测：CSS(207,375) 84x92 → 点下去 0.6 秒内「正在升级农庄」消失，农庄 5→6 秒完成。
 
-    返回 [(cssx, cssy, w, h)]；x>70 用来避开左侧那排绿色活动图标。
+    返回 [(舞台x, 舞台y, w, h)]（已从截图像素换回舞台坐标，可直接 tap）；
+    x>70 用来避开左侧那排绿色活动图标。
     """
     import io
     import numpy as np
     from PIL import Image
+    import 坐标
     import 找按钮
     a = np.asarray(Image.open(io.BytesIO(g.截图(fmt="png"))).convert("RGB")).astype(np.int16)
     R, G, B = a[:, :, 0], a[:, :, 1], a[:, :, 2]
@@ -104,12 +106,13 @@ def 绿泡(g):
         w, h = (x1 - x0), (y1 - y0)
         cx, cy = (x0 + x1) // 4, (y0 + y1) // 4
         if 55 < w < 130 and 55 < h < 160 and cx > 70:
-            出.append((cx, cy, w, h))
+            sx, sy = 坐标.图转舞台((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+            出.append((round(sx, 1), round(sy, 1), w, h))
     return 出
 
 
 def 点绿泡(g, 校验词="正在升级"):
-    """点一个绿色气泡，并用文字消失来确认生效。返回 (点到的坐标, 是否生效)"""
+    """点一个绿色气泡，并用文字消失来确认生效。返回 (点到的舞台坐标, 是否生效)"""
     import 找字
     import time
     for cx, cy, w, h in 绿泡(g):

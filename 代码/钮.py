@@ -50,13 +50,13 @@ JS = r"""
 
 
 def 列(g, kw=""):
-    """返回 [{"label","x0","y0","x1","y1","w","h"}]，坐标是舞台坐标"""
-    import 找字
+    """返回 [{"label","x0","y0","x1","y1","w","h","cx","cy"}]，全部是**舞台坐标**"""
     d = json.loads(g.eval("(%s)(%s)" % (JS.strip(), json.dumps(kw, ensure_ascii=False))))
     if d.get("err"):
         return []
     for h in d["hits"]:
-        h["cx"], h["cy"] = 找字.转((h["x0"] + h["x1"]) / 2.0, (h["y0"] + h["y1"]) / 2.0)
+        h["cx"] = round((h["x0"] + h["x1"]) / 2.0, 1)
+        h["cy"] = round((h["y0"] + h["y1"]) / 2.0, 1)
     return d["hits"]
 
 
@@ -82,7 +82,7 @@ def 主():
         找字.自标定(g)
         kw = sys.argv[1] if len(sys.argv) > 1 else ""
         hs = 列(g, kw)
-        print("可见按钮 %d 个（点击坐标=CSS）" % len(hs))
+        print("可见按钮 %d 个（坐标=舞台，tap 时自动换算）" % len(hs))
         for h in hs:
             print("  %-12s %-8s 舞台(%4d,%4d)-(%4d,%4d) → 点(%4d,%4d)"
                   % (h["label"], h["cls"], h["x0"], h["y0"], h["x1"], h["y1"], h["cx"], h["cy"]))

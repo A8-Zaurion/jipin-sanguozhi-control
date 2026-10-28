@@ -61,58 +61,42 @@ JS = r"""
 """
 
 
-# 换算系数不再写死：用 标定.取几何() 从画布实测（scaleMode=showall，等比，画布铺满页面）
-缩放 = 0.6422
+# 坐标换算全交给 坐标.py（唯一权威）。本文件返回的一切坐标都是**舞台坐标**，
+# 读到就能直接喂给 g.tap()，中间不做任何换算 —— 这是左总第三优先级的要求。
+缩放 = 0.6422      # 只读镜像，方便排查时对比 坐标.快照()
 缩放y = 0.6422
 偏x = 0.0
 偏y = 0.0
 
 
 def 自标定(g):
-    """每次开工前调一次：从当前画布/舞台实际尺寸算出换算系数。窗口怎么变都准。"""
+    """开工前调一次：算好换算常量（存 坐标.py 全局），本文件只镜像一份供排查。"""
     global 缩放, 缩放y, 偏x, 偏y
-    import 标定
-    d = 标定.取几何(g)
-    sx, sy, ox, oy = 标定.算(d)
-    缩放, 缩放y, 偏x, 偏y = sx, sy, ox, oy
-    cr = d["canvasRect"]
-    g.视口 = (cr["w"], cr["h"])          # 视口过滤要用，标定时顺手设上
-    # 关键：find 返回的已经是"当前页 CSS 坐标"，必须让 tap 不再二次缩放
-    g.基准 = (cr["w"], cr["h"])
-    # 标题栏偏移：截图含顶部微信标题栏，触摸坐标按截图算（2026-10-27 20:15 实测确认）
-    #   点 (24,18) 命中了截图 (24,18) 的微信侧栏图标 → 触摸坐标 = 截图CSS坐标
-    #   所以 Laya 坐标 → 可点坐标 必须再加"截图高 − 画布高"
+    import 坐标
+    坐标.标定(g)
+    s = 坐标.快照()
+    缩放, 缩放y = s["sx"], s["sy"]
+    偏x, 偏y = s["ox"], s["oy"]
     try:
-        import io as _io
-        from PIL import Image as _Im
-        with _Im.open(_io.BytesIO(g.截图(fmt="jpeg", quality=30))) as _im:
-            截高 = _im.size[1] / 2.0
-        偏y = 截高 - cr["h"]
-        # 触摸坐标 = 截图CSS坐标（innerHeight 实测 754 = 截图CSS高）。
-        # 所以基准和视口都设为浏览器视口尺寸 → 换算恒为 1，绝不二次缩放。
-        try:
-            vw = float(g.eval("window.innerWidth"))
-            vh = float(g.eval("window.innerHeight"))
-        except Exception:
-            vw, vh = cr["w"], 截高
-        g.视口 = (vw, vh)
-        g.基准 = (vw, vh)
-        return (sx, sy, ox, 偏y)
+        g.视口 = 坐标.快照()["SW"], 坐标.快照()["SH"]     # 老代码还在读，给个舞台尺寸
     except Exception:
-        return (sx, sy, ox, oy)
-    return (sx, sy, ox, oy)
+        pass
+    return (缩放, 缩放y, 偏x, 偏y)
 
 
 def 中心(h):
-    """控件中心（舞台坐标）—— 用包围盒，避免 pivot 导致的偏移"""
+    """控件中心（**舞台坐标**，可直接 tap）—— 用包围盒，避免 pivot 导致的偏移"""
     x = (h.get("x", 0) + h.get("x2", h.get("x", 0))) / 2.0
     y = (h.get("y", 0) + h.get("y2", h.get("y", 0))) / 2.0
     return 转(x, y)
 
 
 def 转(x, y):
-    """Laya 舞台坐标 → 可点击的页面 CSS 坐标"""
-    return int(round(偏x + x * 缩放)), int(round(偏y + y * 缩放y))
+    """【历史兼容】以前这里做舞台→CSS；现在坐标系统一成舞台，原样返回。
+
+    留着是为了不打断旧脚本：如果谁还在调用它，结果仍然是能直接 tap 的坐标。
+    """
+    return (round(x, 1), round(y, 1))
 
 
 def 找(g, 关键字, 上限=20):
@@ -132,25 +116,31 @@ def 找(g, 关键字, 上限=20):
 
 
 def 在视口(g, h, 边距=2):
-    """控件是否在可见区域内（地图类文字常给出屏幕外坐标，比如 x=-1）"""
-    if not g.视口:
-        return True
-    x, y = 转(h["x"] + h["w"] // 2, h["y"] + h["h"] // 2)
-    return (边距 <= x <= g.视口[0] - 边距) and (边距 <= y <= g.视口[1] - 边距)
+    """控件中心是否在**舞台可见范围内**（地图类文字常给出屏幕外坐标，比如 x=-1）。
+
+    以前拿截图视口判，等于又引入一套坐标；现在直接用舞台尺寸，零换算。
+    """
+    import 坐标
+    SW, SH = 坐标.舞台()
+    x, y = 中心(h)
+    return (边距 <= x <= SW - 边距) and (边距 <= y <= SH - 边距)
 
 
 def 看得见(g, 关键字, 轮=4, 步=90, 等秒=0.5):
     """找目标；不在视野就用"你最左/最右"把它拖进来（左总教的拖地图）。
     返回可见的命中列表（可能为空）。"""
     import time as _t
+    import 坐标
+    SW, SH = 坐标.舞台()
+    mx, my = SW / 2.0, SH / 2.0
     for i in range(轮):
         h = [x for x in 找(g, 关键字, 上限=40) if 在视口(g, x)]
         if h:
             return h
-        # 四个方向轮着拖，不只拖一个方向
+        # 四个方向轮着拖，不只拖一个方向（舞台坐标，拖拽内部换一次）
         方向表 = [(1, 0), (-1, 0), (0, 1), (0, -1)]
         dx, dy = 方向表[i % 4]
-        g.拖拽(204 - 100 * dx, 400 - 100 * dy, 204 + 100 * dx, 400 + 100 * dy,
+        g.拖拽(mx - 160 * dx, my - 160 * dy, mx + 160 * dx, my + 160 * dy,
                步数=10, 后等=等秒)
         _t.sleep(0.15)
     return []
@@ -168,33 +158,66 @@ def 等(g, 关键字, 超时=5.0, 间隔=0.03):
     return []
 
 
+JS_指纹 = r"""
+(function(){
+  var L = window.frames[1].Laya;
+  var h = 2166136261, n = 0, c = 0;
+  function walk(nd, d){
+    if (!nd || d > 40 || n > 20000) return;
+    if (nd.visible === false || nd.alpha === 0) return;
+    n++;
+    var t = (typeof nd.text === "string" ? nd.text : "") + "|" +
+            (typeof nd.label === "string" ? nd.label : "");
+    var sk = ""; try { sk = nd.skin || ""; } catch(e){}
+    if (t !== "|" || sk){
+      c++;
+      var s = t + "|" + sk;
+      for (var i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+    }
+    var ch = nd._childs || nd.children;
+    if (ch) for (var i = 0; i < ch.length; i++) walk(ch[i], d + 1);
+  }
+  walk(L.stage, 0);
+  return JSON.stringify({h: h, n: n, c: c});
+})
+"""
+
+
 def 文本快照(g):
     """当前界面上所有可见非空文字的集合 —— 当界面指纹用（5ms，比截图快 18 倍）。
     ⚠ 必须用大上限：默认只取前 20 个节点，排在前面的多是空文字控件，会漏掉真正的标签。"""
     return frozenset(x["text"] for x in 找(g, "", 上限=3000) if x["text"].strip())
 
 
-def 点(g, 关键字, 第几个=0, 等多久=5.0, 确认=True, 位移=(0, -18, 18, -32)):
-    """找到就点，返回 True/False。点的是控件中心（按钮类控件中心就是可点区域）。"""
-    h = 等(g, 关键字, 等多久)
-    if not h or 第几个 >= len(h):
+def 指纹(g):
+    """界面指纹（int）：text + label + skin 的哈希 + 节点数。约 15ms，零截图。
+
+    这是"点击后校验"的地基：只要游戏的任何可见状态变了（面板出现、按钮消失、
+    倒计时开始、红点消失），指纹就一定变。比逐字比对文本快也更敏感。
+    返回 (哈希, 参与哈希的节点数)。
+    """
+    raw = g.eval(JS_指纹.strip() + "()")
+    try:
+        d = json.loads(raw)
+        return (d.get("h"), d.get("c"))
+    except Exception:
+        return (raw, 0)
+
+
+def 点(g, 关键字, 第几个=0, 等多久=5.0, 确认=True, **kw):
+    """找到就点 —— 现在统一走 点字.点（含双层校验，失败不换坐标硬试）。
+
+    ⚠ 旧版会在 (0,-18,+18,-32) 四个位置盲试，正是"无效点击"的来源，已删除。
+    """
+    import 点字
+    if not 等(g, 关键字, 等多久):
         return False
-    t = h[第几个]
-    x, y = 转(t["x"] + t["w"] // 2, t["y"] + t["h"] // 2)
-    if not 确认:
-        g.tap(x, y, hold_ms=60, 后等=0)
-        return (x, y)
-    # 文字标签可能挂在图标下方，点标签本身不一定触发 → 依次试 原位/上移/下移，直到界面文字变化
-    旧 = 文本快照(g)
-    for dy in 位移:
-        g.tap(x, y + dy, hold_ms=70, 后等=0)
-        for _ in range(12):                     # 最多等约 0.4 秒
-            if 文本快照(g) != 旧:
-                return (x, y + dy)
-    return False
+    ok, _ = 点字.点(g, 关键字, 序号=第几个, 验证=确认, **kw)
+    return ok
 
 
 def 主():
+    import 点字
     g = 连接.Game(verbose=False)
     g.port = 62000
     g.connect()
@@ -203,19 +226,19 @@ def 主():
             print(__doc__)
             return 1
         关键字 = sys.argv[1]
-        点 = "--点" in sys.argv
+        要点击 = "--点" in sys.argv
+        自标定(g)
         钮 = 找(g, 关键字)
         if not 钮:
             print("没找到含「%s」的控件" % 关键字)
             return 1
         for h in 钮:
             cx, cy = 转(h["x"] + h["w"] // 2, h["y"] + h["h"] // 2)
-            print("  %-18s 点击 (%d,%d)" % (h["text"], cx, cy))
-        if 点:
-            h = 钮[0]
-            x, y = 转(h["x"] + h["w"] // 2, h["y"] + h["h"] // 2)
-            g.tap(x, y, hold_ms=150, 后等=2.0)
-            print("已点「%s」(%d,%d)" % (h["text"], x, y))
+            print("  %-18s 舞台(%d,%d)" % (h["text"], cx, cy))
+        if 要点击:
+            ok, d = 点字.点(g, 关键字)
+            print("点「%s」→ %s  %s" % (关键字, "✓生效" if ok else "✗未生效",
+                                       d.get("原因", "")))
     finally:
         g.close()
     return 0

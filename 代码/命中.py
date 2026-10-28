@@ -10,7 +10,7 @@
 
 用法
   python 命中.py 316 331        # 舞台坐标
-  python 命中.py 点 200 400     # 页面 CSS 坐标（内部换算成舞台坐标）
+  python 命中.py css 200 400    # 设备 CSS 坐标（内部换回舞台）
 """
 import json
 import sys
@@ -62,9 +62,11 @@ JS = r"""
   try { info.sk = hit.skin || ""; } catch(e){}
   try { info.ev = !!((hit._events && Object.keys(hit._events).length) || hit.clickHandler); } catch(e){}
   try {
+    // 用两个角点求包围盒（pivot 节点直接 +w/+h 会偏，这是老版本点偏的原因）
     var a2 = hit.localToGlobal(new P(0,0));
-    info.x0 = a2.x; info.y0 = a2.y;
-    info.x1 = a2.x + (hit.width||0); info.y1 = a2.y + (hit.height||0);
+    var b2 = hit.localToGlobal(new P(hit.width||0, hit.height||0));
+    info.x0 = Math.min(a2.x, b2.x); info.y0 = Math.min(a2.y, b2.y);
+    info.x1 = Math.max(a2.x, b2.x); info.y1 = Math.max(a2.y, b2.y);
   } catch(e){}
   return JSON.stringify(info);
 })
@@ -124,23 +126,26 @@ def 查(g, sx, sy):
     return json.loads(raw)
 
 
-def 严查页面(g, cx, cy):
-    """严格查询：这个页面坐标上最上层是谁。遮挡=True 表示被盖住、点了不会有反应。"""
-    import 找字
-    sx = (cx - 找字.偏x) / 找字.缩放
-    sy = (cy - 找字.偏y) / 找字.缩放y
+def 查页面(g, cx, cy):
+    """【兼容保留】入参就是舞台坐标 —— 坐标系统一后，页面坐标不再存在，直接转发 查()。"""
+    return 查(g, cx, cy)
+
+
+def 查CSS(g, cx, cy):
+    """真的要用设备 CSS 坐标查时才用它（截图兜底路径），内部换回舞台一次。"""
+    import 坐标
+    sx, sy = 坐标.反(cx, cy)
+    return 查(g, sx, sy)
+
+
+def 严查CSS(g, cx, cy):
+    """严查版的 CSS 入口。"""
+    import 坐标
+    sx, sy = 坐标.反(cx, cy)
     raw = g.eval("(%s)(%d,%d)" % (JS_严.strip(), int(sx), int(sy)))
     if not raw:
         return {"hit": False, "err": "eval 返回空"}
     return json.loads(raw)
-
-
-def 查页面(g, cx, cy):
-    """页面 CSS 坐标 → 舞台坐标 → 查"""
-    import 找字
-    sx = (cx - 找字.偏x) / 找字.缩放
-    sy = (cy - 找字.偏y) / 找字.缩放y
-    return 查(g, sx, sy)
 
 
 def 主():
@@ -150,12 +155,12 @@ def 主():
     g.connect()
     try:
         args = sys.argv[1:]
-        if len(args) >= 3 and args[0] == "点":
-            print(查页面(g, int(args[1]), int(args[2])))
+        if len(args) >= 3 and args[0] == "css":
+            print(查CSS(g, int(args[1]), int(args[2])))
         elif len(args) >= 2:
             print(查(g, int(args[0]), int(args[1])))
         else:
-            print("用法: python 命中.py <舞台x> <舞台y>  或  python 命中.py 点 <cssx> <cssy>")
+            print("用法: python 命中.py <舞台x> <舞台y>  或  python 命中.py css <cssx> <cssy>")
     finally:
         g.close()
 

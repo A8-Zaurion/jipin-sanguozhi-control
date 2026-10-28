@@ -132,13 +132,26 @@ def 执行(req):
         return {"ok": True, "pid": id(g) % 100000}
     if op == "tap":
         前页 = 状态.get("页面", "?")
+        # 收到的 x,y 是**舞台坐标**；g.tap 内部换算一次（坐标.转），这里不换
         g.tap(req["x"], req["y"], hold_ms=req.get("hold_ms", 100), 后等=req.get("后等", 0))
         if req.get("刷新", True):
+            # tap 现在发完就走（不等回包），界面可能还没变，所以给一帧再读；
+            # 还是旧页面就再等一次 —— 只读，不点，不会造成多余操作。
+            旧 = 状态.get("页面")
+            time.sleep(0.12)
             刷新状态()
+            if 状态.get("页面") == 旧 and 旧 not in ("未知", None):
+                time.sleep(0.25)
+                刷新状态()
         后页 = 状态.get("页面", "?")
         变 = "" if 前页 == 后页 else "  ⇒ %s" % 后页
-        写日志("点击(%d,%d)  [%s]%s" % (req["x"], req["y"], 前页, 变))
+        写日志("点舞台(%d,%d)  [%s]%s" % (req["x"], req["y"], 前页, 变))
         return {"ok": True, "状态": 状态}
+    if op == "几何":
+        import 坐标
+        if not 坐标.就绪():
+            坐标.标定(g)
+        return {"ok": True, "几何": 坐标.快照()}
     if op == "写日志":
         n = 写日志(req.get("文本", ""))
         return {"ok": True, "id": n}
@@ -234,6 +247,18 @@ def 主():
         print("[挂] 连不上 62000。请先跑 启动通道.bat，等游戏进去后再启动本服务。", flush=True)
         return
     print("[挂] CDP 已连接（端口 %d），此连接全程保持" % 游戏端口, flush=True)
+    # 标定一次，换算常量存本进程全局：客户端点击只送舞台坐标，这里换一次就发出去
+    try:
+        import 坐标
+        for i in range(20):
+            try:
+                坐标.标定(g, 静默=False)
+                break
+            except Exception as e:
+                print("[挂] 等游戏画面就绪再标定…(%s)" % str(e)[:60], flush=True)
+                time.sleep(2)
+    except Exception as e:
+        print("[挂] ⚠ 标定失败（%s），点击会按 1:1 发送，需重开" % e, flush=True)
     刷新状态()
     print("[挂] 当前页面：%s" % 状态["页面"], flush=True)
 

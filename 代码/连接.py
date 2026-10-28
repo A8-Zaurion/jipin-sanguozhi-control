@@ -67,10 +67,11 @@ def _http_json(port, path, timeout=3.0):
 
 
 class Game:
-    # ===== 归一化坐标（左总 2026-10-27 16:48：窗口一变坐标就全废，改成按比例走）=====
-    # 所有脚本里写的 (x, y) 都是「基准视口」下的 CSS 坐标；真实点击按当前视口等比例缩放。
-    # 基准 = 2026-10-27 实测的 816×1476 物理 / 408×738 CSS。窗口怎么变都不再重标。
-    基准 = (408.0, 738.0)
+    # ===== 坐标（左总 2026-10-28 第三优先级：统一坐标系）=====
+    # 全项目只有一种坐标在流动：**Laya 舞台坐标**。
+    # tap / 连点 / 拖拽 收到的是舞台坐标，发指令前在 坐标.转() 里换算一次，别处不再换。
+    # 换算常量由 坐标.标定() 算好存全局，运行期零重算。
+    基准 = (408.0, 738.0)     # 仅历史遗留，不参与换算
 
     def __init__(self, port=None, verbose=True):
         self.v = verbose
@@ -89,12 +90,10 @@ class Game:
         self.归一 = True          # 关掉就按原始坐标点（排查用）
 
     def 换算(self, x, y):
-        """基准坐标 → 当前视口坐标"""
-        if not self.归一 or not self.视口:
-            return x, y
-        sx = self.视口[0] / self.基准[0]
-        sy = self.视口[1] / self.基准[1]
-        return x * sx, y * sy
+        """【已废弃】老代码兼容用。舞台 → CSS 的唯一实现在 坐标.转()，这里只是转发。
+        新代码不要调它：tap/连点/拖拽 内部已经换过了，再换一次就偏。"""
+        import 坐标
+        return 坐标.转(x, y)
 
 
     def log(self, *a):
@@ -295,88 +294,93 @@ class Game:
             raise DegradeError("eval 连续失败 3 次（降级 Computer Use）")
         raise RuntimeError("eval 失败: %s" % last)
 
+    def _即发(self, method, params=None):
+        """发出去就返回，**不等回包**。
+
+        为什么可以不等：实测 Input.dispatchTouchEvent 的回包要 1.5~2 秒（WMPF 代理排队），
+        但游戏渲染进程 150ms 内就把点击处理完了（点完 0.15s 读 stage.mouseX 已经是新坐标）。
+        等回包纯属白等 —— 以前一次 tap 要 3.7 秒，全耗在这里。
+        迟到的回包不会串包：recv_json 只认自己的 id，其它一律跳过。
+        """
+        ws = self.ws
+        if not ws:
+            raise ConnectionError("未连接")
+        ws._id += 1
+        m = {"id": ws._id, "method": method, "params": params or {}}
+        if self.session:
+            m["sessionId"] = self.session
+        ws.send_json(m)
+        return ws._id
+
     def tap(self, x, y, hold_ms=80, 后等=0.2, 允许禁区=False):
-        """Laya 只认 touch，不认 mouse（已实测）。后等=0 时由调用方自己测反应时间"""
-        if not self._过禁区(x, y, 允许禁区):      # 禁区带是按基准坐标量的，先判再换算
+        """Laya 只认 touch，不认 mouse（已实测）。
+
+        入参 (x, y) 是**舞台坐标**；换算只在这里做一次（坐标.转），外面谁都不用换。
+        发完不等回包，一次点击 ≈ hold_ms（以前是 3700ms）。
+        """
+        import 坐标
+        cx, cy = 坐标.转(x, y)
+        # 保留小数：CDP 收浮点，整数化会再丢 1~2 个舞台像素（实测 509→507）
+        cx, cy = round(float(cx), 2), round(float(cy), 2)
+        if not self._过禁区(cx, cy, 允许禁区):      # 禁区带按 CSS 量的，换算后判
             return False
-        x, y = self.换算(x, y)
-        x, y = int(x), int(y)                     # numpy int64 不能进 json
-        self._call("Input.dispatchTouchEvent",
-                   {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        self._即发("Input.dispatchTouchEvent",
+                   {"type": "touchStart", "touchPoints": [{"x": cx, "y": cy}]})
         time.sleep(hold_ms / 1000.0)
-        self._call("Input.dispatchTouchEvent",
+        self._即发("Input.dispatchTouchEvent",
                    {"type": "touchEnd", "touchPoints": []})
         if 后等:
             time.sleep(后等)
+        return True
 
 
     def 连点(self, 点列, hold_ms=28, 间隔_ms=70, 允许禁区=False):
         """流水连点：不等单条响应（帧直灌 TCP），只在收尾统一 drain。
-        比 tap() 省掉每次往返的读延迟。点列 = [(x,y), ...] 或 [(x,y,间隔ms), ...]
+        点列 = [(舞台x,舞台y), ...] 或 [(舞台x,舞台y,间隔ms), ...]
         返回实际发出的点击数（被禁点区丢弃的不算）。"""
+        import 坐标
         if not self.ws:
             raise ConnectionError("未连接")
-        点列 = [it for it in 点列 if self._过禁区(it[0], it[1], 允许禁区)]
-        点列 = [(int(self.换算(it[0], it[1])[0]), int(self.换算(it[0], it[1])[1]))
-                + tuple(it[2:]) for it in 点列]
+        换算后 = []
+        for it in 点列:
+            cx, cy = 坐标.转(it[0], it[1])
+            cx, cy = round(float(cx), 2), round(float(cy), 2)
+            if not self._过禁区(cx, cy, 允许禁区):
+                continue
+            换算后.append((cx, cy) + tuple(it[2:]))
+        点列 = 换算后
         if not 点列:
             return 0
-        ws = self.ws
-        ids = []
         for item in 点列:
             if len(item) == 3:
                 x, y, gap = item
             else:
                 x, y = item
                 gap = 间隔_ms
-            ws._id += 1
-            m1 = {"id": ws._id,
-                  "method": "Input.dispatchTouchEvent",
-                  "params": {"type": "touchStart",
-                             "touchPoints": [{"x": x, "y": y}]}}
-            if self.session:
-                m1["sessionId"] = self.session
-            ws.send_json(m1)
-            ids.append(ws._id)
+            self._即发("Input.dispatchTouchEvent",
+                       {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
             time.sleep(hold_ms / 1000.0)
-            ws._id += 1
-            m2 = {"id": ws._id,
-                  "method": "Input.dispatchTouchEvent",
-                  "params": {"type": "touchEnd", "touchPoints": []}}
-            if self.session:
-                m2["sessionId"] = self.session
-            ws.send_json(m2)
-            ids.append(ws._id)
+            self._即发("Input.dispatchTouchEvent",
+                       {"type": "touchEnd", "touchPoints": []})
             time.sleep(gap / 1000.0)
-        # 收尾：把响应读干净（不阻塞太久）
-        try:
-            want = set(ids)
-            got = 0
-            deadline = time.time() + 2.0
-            while got < len(want) and time.time() < deadline:
-                r = ws.recv_json(want_id=None, timeout=0.3)
-                if r is None:
-                    break
-                if r.get("id") in want:
-                    got += 1
-        except Exception:
-            pass
         return len(点列)
 
     def 拖拽(self, x1, y1, x2, y2, 步数=12, 每步=0.016, 后等=0.0):
-        """地图拖拽：touchStart → 多点 touchMove → touchEnd"""
-        x1, y1 = self.换算(x1, y1)
-        x2, y2 = self.换算(x2, y2)
-        self._call("Input.dispatchTouchEvent",
+        """地图拖拽：touchStart → 多点 touchMove → touchEnd。入参是舞台坐标。"""
+        import 坐标
+        x1, y1 = 坐标.转(x1, y1)
+        x2, y2 = 坐标.转(x2, y2)
+        x1, y1, x2, y2 = float(x1), float(y1), float(x2), float(y2)
+        self._即发("Input.dispatchTouchEvent",
                    {"type": "touchStart", "touchPoints": [{"x": x1, "y": y1}]})
         for i in range(1, 步数 + 1):
             x = x1 + (x2 - x1) * i / 步数
             y = y1 + (y2 - y1) * i / 步数
-            self._call("Input.dispatchTouchEvent",
+            self._即发("Input.dispatchTouchEvent",
                        {"type": "touchMove",
-                        "touchPoints": [{"x": int(x), "y": int(y)}]})
+                        "touchPoints": [{"x": round(float(x), 2), "y": round(float(y), 2)}]})
             time.sleep(每步)
-        self._call("Input.dispatchTouchEvent",
+        self._即发("Input.dispatchTouchEvent",
                    {"type": "touchEnd", "touchPoints": []})
         if 后等:
             time.sleep(后等)
