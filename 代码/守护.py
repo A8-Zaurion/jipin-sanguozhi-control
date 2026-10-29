@@ -14,8 +14,11 @@ WMPFDebugger 守护进程 —— 解决"容器重建导致 hook 失效"
 日志：记忆/hook守护.log
 """
 import ctypes
+import ctypes.wintypes
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -93,10 +96,73 @@ def 找浏览器进程():
     return cands[0][0]
 
 
+def 游戏窗口在吗():
+    """有没有一个标题正好是「极品三国志」的可见窗口。
+
+    为什么要它：通道假活有两种情况 ——
+      ① 游戏没开（eval 当然不通，重启没意义）
+      ② 游戏开着但钩子失效（要重新注入）
+    只有 ② 才该重启，所以先用窗口标题把 ① 排除掉。
+    """
+    命中 = []
+
+    @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+    def 回调(hwnd, _):
+        try:
+            if not k32.IsWindowVisible(hwnd):
+                return True
+            长 = k32.GetWindowTextLengthW(hwnd)
+            if 长:
+                buf = ctypes.create_unicode_buffer(长 + 1)
+                k32.GetWindowTextW(hwnd, buf, 长 + 1)
+                if buf.value == "极品三国志":
+                    命中.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    try:
+        k32.EnumWindows(回调, 0)
+    except Exception:
+        return False
+    return bool(命中)
+
+
+def 通道活(超时=1.2):
+    """真发一条 Runtime.evaluate 问一句：能算出 1+1 才算活。"""
+    try:
+        import socket as _s
+        import json as _j
+        sock = _s.create_connection(("127.0.0.1", 62000), timeout=0.6)
+        sock.close()
+    except Exception:
+        return False
+    try:
+        from ws import WS
+        w = WS("127.0.0.1", 62000, "/", timeout=超时)
+    except Exception:
+        return False
+    try:
+        w._id += 1
+        mid = w._id
+        w.send_json({"id": mid, "method": "Runtime.evaluate",
+                     "params": {"expression": "1+1", "returnByValue": True}})
+        r = w.recv_json(want_id=mid, timeout=超时)
+        return r.get("result", {}).get("result", {}).get("value") == 2
+    except Exception:
+        return False
+    finally:
+        try:
+            w.close()
+        except Exception:
+            pass
+
+
 class 服务:
     def __init__(self):
         self.proc = None
         self.hooked_pid = None
+        self.injected = set()          # 本次服务注入过的所有 pid（多开小程序时不止一个）
         self.ready = False
         self.need_autodetect = False   # 缓存配置不存在时自动回退扫描
         self.t_start = 0
@@ -110,23 +176,35 @@ class 服务:
 
     def 启动(self):
         self.停止(quiet=True)
-        auto = " --auto-detect" if self.need_autodetect else ""
-        # 优先用 esbuild 打包好的单文件：node 启动 0.46s，远快于 npx tsx 的 3.2s
+        auto = ["--auto-detect"] if self.need_autodetect else []
+        # 优先用 esbuild 打包好的单文件：node 启动 ~1s，远快于 npx tsx 的 40s
+        # ★ 2026-10-28 20:04：打包版**不用 shell=True**。
+        #   shell 模式下 proc.pid 是 cmd.exe，node 是它的子进程，
+        #   poll() 盯错对象 → 守护以为"服务已退出"→ 无限重启 → 撞 EADDRINUSE 30 次。
         built = os.path.join(SVC_DIR, "build", "index.cjs")
         if os.path.exists(built):
-            cmd = 'node build/index.cjs%s --debug-frida' % auto
+            node = shutil.which("node") or "node"
+            cmd = [node, "build/index.cjs"] + auto + ["--debug-frida"]
             方式 = "打包版node"
+            self.写("启动服务（%s / %s）..." % (方式,
+                     "扫描偏移" if self.need_autodetect else "缓存偏移"))
+            self.t_start = time.time()
+            self.proc = subprocess.Popen(
+                cmd, cwd=SVC_DIR, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1)
         else:
-            cmd = 'npx tsx src/index.ts%s --debug-frida' % auto
+            cmd = 'npx tsx src/index.ts%s --debug-frida' % (" --auto-detect" if self.need_autodetect else "")
             方式 = "tsx源码"
-        self.写("启动服务（%s / %s）..." % (方式,
-                 "扫描偏移" if self.need_autodetect else "缓存偏移"))
-        self.t_start = time.time()
-        self.proc = subprocess.Popen(
-            cmd, cwd=SVC_DIR, shell=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-            errors="replace", bufsize=1)
+            self.写("启动服务（%s / %s）..." % (方式,
+                     "扫描偏移" if self.need_autodetect else "缓存偏移"))
+            self.t_start = time.time()
+            self.proc = subprocess.Popen(
+                cmd, cwd=SVC_DIR, shell=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1)
         self.hooked_pid = None
+        self.injected = set()          # 本次服务注入过的所有 pid（多开小程序时不止一个）
         self.ready = False
         threading.Thread(target=self._读, daemon=True).start()
 
@@ -163,7 +241,19 @@ class 服务:
         self.proc = None
 
     def 活着(self):
-        return self.proc is not None and self.proc.poll() is None
+        """服务活着 = 62000 在监听。
+
+        ★ 2026-10-28 19:28 修：以前用 proc.poll() 判断，实测会误判 ——
+          node 明明起来了（端口 18864 在监听），poll() 却说已退出，
+          于是守护每 2 秒杀一次重启一次，日志刷了 30 条 EADDRINUSE。
+          改成直接探端口：只要在监听就算活着，简单也不会骗人。
+        """
+        try:
+            s = socket.create_connection(("127.0.0.1", 62000), timeout=0.4)
+            s.close()
+            return True
+        except Exception:
+            return False
 
 
 def main():
@@ -175,6 +265,9 @@ def main():
     svc = 服务()
     svc.写("守护启动，检查间隔 %.1fs" % gap)
     svc.启动()
+    上次探 = [0.0]          # 通道体检的时间戳（节流，别每轮都探）
+    连续无效 = [0]          # 连续几次"游戏开着但钩子不通"
+    下次允许 = [0.0]        # 下次允许重新注入的时间（退避，别把连接反复掐断）
     while True:
         time.sleep(gap)
         target = 找浏览器进程()
@@ -186,10 +279,37 @@ def main():
             svc.写("服务已退出，重启")
             svc.启动()
             continue
-        if svc.hooked_pid and svc.hooked_pid != target:
-            svc.写("⚠ 浏览器进程变了 %s → %s，重新注入"
-                   % (svc.hooked_pid, target))
+        # 只有"这个进程从没被注入过"才重启。以前比的是"最后注入的那个 pid"，
+        # 多开小程序时会来回横跳 → 每 3 秒重启一次，把好的连接反复掐断。
+        if svc.injected and target not in svc.injected:
+            svc.写("⚠ 出现新的浏览器进程 %s（已注入 %s），重新注入"
+                   % (target, sorted(svc.injected)))
             svc.启动()
+            continue
+        # ★ 2026-10-28 19:45 钩子失效 → 自动重新注入
+        #   场景：游戏关掉再开，frida 脚本随容器销毁失效，但 node 进程还活着，
+        #         表现是"62000 端口在、eval 不通"。此时游戏重开，
+        #         创建容器的那一刻没人拦 → 钩子永远挂不上（今天卡了一整天的根源）。
+        #   以前只能手动重启通道，而 tsx 启动要 40 秒，根本抢不过用户关/开游戏。
+        #   现在有打包版（1 秒启动），所以每 2 秒体检一次，一发现假活立刻重新注入。
+        if svc.ready and (time.time() - svc.t_start) > 4 and (time.time() - 上次探[0]) > 3.0:
+            上次探[0] = time.time()
+            if 游戏窗口在() and not 通道活():
+                连续无效[0] += 1
+                if time.time() < 下次允许[0]:
+                    continue
+                if 连续无效[0] <= 2:
+                    svc.写("⚠ 通道假活（游戏开着但钩子不通）→ 重新注入 %d/2" % 连续无效[0])
+                    svc.启动()
+                    下次允许[0] = time.time() + 12
+                else:
+                    # 关键：小程序若在注入器之前就开着，重新注入救不回来，
+                    # 只能关掉小程序重开。以前在这里无限重启，反而把刚连上的钩子掐断。
+                    svc.写("⚠ 钩子挂不上（小程序开得比注入器早）。"
+                           "请在微信里关掉「极品三国志」再打开一次 —— 只需这一次")
+                    下次允许[0] = time.time() + 30
+            else:
+                连续无效[0] = 0
 
 
 if __name__ == "__main__":

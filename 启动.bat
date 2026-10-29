@@ -1,7 +1,9 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title 极品三国志
-python 代码\启动.py
+set PYTHONIOENCODING=utf-8
+title ThreeKingdoms Launcher
+python run.py boot
 echo.
+echo ==========================================
 pause

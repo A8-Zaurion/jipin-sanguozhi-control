@@ -13,6 +13,12 @@ run.py —— 全英文名的入口（专给 .bat 调用）
     python run.py 清扫
     python run.py 看
     python run.py 升级 铸币厂 --干跑
+
+★ 2026-10-28 新增英文别名（给 启动.py 开窗口用）：
+    bat/cmd 里走 `chcp 65001` 之后，命令行里的中文文件名会被当成 UTF-8 解码 →
+    乱码 → 报"'l' 不是内部或外部命令"。所以窗口启动一律走这两个纯英文别名：
+    python run.py serve     # = 挂.py 常驻服务
+    python run.py term      # = 终端.py 实时进度
 """
 import os
 import sys
@@ -28,8 +34,40 @@ def 主():
     # 中文路径在这里是普通字符串，不经过 cmd，不会被转码
     sys.path.insert(0, 代码目录)
     os.chdir(代码目录)
-    if len(sys.argv) > 1 and sys.argv[1] in ("自主", "auto", "自动"):
-        sys.argv = [sys.argv[0]] + sys.argv[2:]
+    参 = sys.argv[1:]
+
+    # 一键启动：启动.bat 只写 `python run.py boot`（bat 里一个中文字都不能有）
+    if 参 and 参[0] in ("boot", "start", "启动"):
+        import 启动
+        return 启动.主()
+
+    # 注入器：启动.py 用 `python run.py guard` 开窗口跑 守护.py
+    if 参 and 参[0] in ("guard", "inject"):
+        import 守护
+        sys.argv = [sys.argv[0], "3"]
+        守护.main()
+        return 0
+
+    # 纯英文别名：给 cmd 开窗口用（中文参数会被 cmd 转码搞坏）
+    if 参 and 参[0] in ("serve", "srv"):
+        import 挂
+        if len(参) > 1 and 参[1] in ("stop", "停"):
+            挂.停()
+            return 0
+        挂.主()
+        return 0
+    if 参 and 参[0] in ("term", "console"):
+        import 终端
+        return 终端.主()
+
+    # 老板监督台：python run.py watch 巡 / watch 停 "原因" / watch 看 10
+    if 参 and 参[0] in ("watch", "boss"):
+        import 监督
+        sys.argv = [sys.argv[0]] + 参[1:]
+        return 监督.主()
+
+    if 参 and 参[0] in ("自主", "auto", "自动"):
+        sys.argv = [sys.argv[0]] + 参[1:]
         import 自主
         return 自主.主()
     import 任务

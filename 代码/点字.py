@@ -27,7 +27,17 @@
 坐标：全程舞台坐标。tap 内部换算一次（坐标.py），本文件不做任何换算。
 """
 import json
+import re
 import time
+
+# 纯数字/倒计时不算"界面实质变化"（27分24秒 → 27分23秒 每秒都在变，
+# 拿它当"新增文字"会让任何一次点击都被判成功）。规则抄自 学习.py。
+_数字 = re.compile(r"^[\d\s:/%.,+\-第章节回层秒分时天万亿级个次点]+$")
+
+
+def _是数字(s):
+    s = s or ""
+    return bool(_数字.match(s)) and any(c.isdigit() for c in s)
 
 JS = r"""
 (function(kw, idx){
@@ -175,6 +185,7 @@ JS = r"""
     透明度: Math.round(有效alpha * 100) / 100,
     顶层类: 顶层 ? ((顶层.constructor && 顶层.constructor.name) || "?") : "",
     顶层可点: 顶层 ? 有事件(顶层) : false,
+    顶层文: 顶层 ? (((typeof 顶层.text==="string")?顶层.text:((typeof 顶层.label==="string")?顶层.label:""))||"").slice(0,10) : "",
     顶层全屏: 顶层 ? 是容器(顶层) : false,
     整页处理: 无处理器, 容器层类: 容器层,
     总数: 列表.length
@@ -229,15 +240,22 @@ def _指纹(g):
     return 找字.指纹(g)
 
 
-def _等变化(g, 前, 超时, 期望, 间隔=0.035, 自变=False):
+def _等变化(g, 前, 超时, 期望, 间隔=0.035, 自变=False, 前页=None):
     """点后校验：轮询指纹，等到"状态真的变了"或"期望文字出现"。返回 (成功, 说明)
 
     两道保险：
       1. 变化要"稳得住"：再读一次，如果又变回点击前的样子（动画抖动/瞬时高亮），不算成功。
       2. 如果界面本来就在自己变（倒计时之类），变化不能证明是点击造成的 → 如实标注，
          不硬说成功（除非调用方给了 期望 这种与点击强相关的判据）。
+
+    ★ 2026-10-28 16:16 修「假失败」：
+      以前"变了又变回去"只等 90ms 就下结论。实测底栏切页（世界↔封地）时，
+      中间态会短暂回到旧指纹 → 被判成"变化是瞬时的"→ 报失败，**但页面其实已经切了**。
+      后果很严重：招式库会把它记成失败，连败 2 次就把一招好流程停用。
+      现在：给 250ms、并加"页面名"这个更硬的判据 —— 只要页面名变了就是真成功。
     """
     import 找字
+    import 认屏
     t0 = time.time()
     while time.time() - t0 < 超时:
         if 期望:
@@ -248,8 +266,23 @@ def _等变化(g, 前, 超时, 期望, 间隔=0.035, 自变=False):
         else:
             今 = _指纹(g)
             if 今 != 前:
-                time.sleep(0.09)
-                if _指纹(g) == 前:
+                # 先看页面名（最硬的证据：换页了就是换页了，动画抖动改不了它）
+                if 前页:
+                    try:
+                        今页 = 认屏.认(g)
+                    except Exception:
+                        今页 = None
+                    if 今页 and 今页 != 前页 and 今页 != "未知":
+                        return (True, "换页 %s→%s" % (前页, 今页))
+                time.sleep(0.25)
+                复核 = _指纹(g)
+                if 复核 == 前:
+                    if 前页:
+                        try:
+                            if 认屏.认(g) != 前页:
+                                return (True, "换页 %s→%s（指纹抖回，页面已变）" % (前页, 认屏.认(g)))
+                        except Exception:
+                            pass
                     return (False, "变化是瞬时的（又变回去了）")
                 if 自变:
                     return (True, "界面变化 %s→%s（但界面本来就在动，未证实是点击造成）"
@@ -264,7 +297,181 @@ def _等变化(g, 前, 超时, 期望, 间隔=0.035, 自变=False):
             return (True, "出现「%s」（宽限期内）" % "/".join(words))
     elif _指纹(g) != 前:
         return (True, "宽限期后才变化")
+    if 前页:
+        try:
+            今页 = 认屏.认(g)
+            if 今页 and 今页 != 前页 and 今页 != "未知":
+                return (True, "换页 %s→%s（超时后才发现）" % (前页, 今页))
+        except Exception:
+            pass
     return (False, "等了 %.1fs 界面没变" % (超时 + 0.25))
+
+
+# ============ 落点校验（2026-10-28 17:15，左总问"为什么老点不到点上"） ============
+# 事实：坐标换算是对的（页签、返回键都点中过）；错的是**落点本身**——
+#   ① 看图量像素，误差 10~20 个舞台像素，而按钮热区可能只有 22×22
+#   ② 选中了装饰红点：有框、有尺寸，但 _events 里只有 added/removed，根本没绑 click
+# 所以凡按坐标点之前，先问 JS 一句：这个点最上层是谁？绑了 click 吗？
+JS_落点 = r"""
+(function(x, y){
+  var L = window.frames[1].Laya;
+  if (!L) return JSON.stringify({err: "no Laya"});
+  var P = L.Point, SW = L.stage.width, SH = L.stage.height;
+  function 含(n){
+    try {
+      var w=n.width||0, h=n.height||0;
+      if (w<=0 || h<=0) return false;
+      var a=n.localToGlobal(new P(0,0)), b=n.localToGlobal(new P(w,h));
+      return x>=Math.min(a.x,b.x) && x<=Math.max(a.x,b.x) &&
+             y>=Math.min(a.y,b.y) && y<=Math.max(a.y,b.y);
+    } catch(e){ return false; }
+  }
+  function 有事件(n){
+    try { return !!((n._events && Object.keys(n._events).length) || n.clickHandler); }
+    catch(e){ return false; }
+  }
+  function 有点击(n){
+    try { return !!((n._events && n._events["click"]) || n.clickHandler); } catch(e){ return false; }
+  }
+  // 往下走，收集"含这个点"的整条链（从外层到最里层）
+  var 链 = [];
+  function 下(n, d){
+    if (!n || d>40 || n.visible===false) return;
+    if (!含(n)) return;
+    var w=n.width||0, h=n.height||0;
+    var t = (typeof n.text==="string"?n.text:"") || (typeof n.label==="string"?n.label:"");
+    链.push({类:(n.constructor && n.constructor.name) || "?",
+             宽:Math.round(w), 高:Math.round(h), 文:t.slice(0,10),
+             有事件:有事件(n), 有click:有点击(n),
+             全屏:(w >= SW*0.9 && h >= SH*0.9)});
+    var ch = n._childs || n.children || [];
+    for (var i=ch.length-1; i>=0; i--) 下(ch[i], d+1);
+  }
+  var tops = L.stage._childs || L.stage.children || [];
+  for (var i=tops.length-1; i>=0; i--) 下(tops[i], 0);
+  // 按面积从小到大排：最小的那个才是真正被点中的控件，
+  // 全屏容器一定排在后面（2026-10-28 17:20 修：以前取"最后遍历到的"，全是全屏容器）
+  链.sort(function(a,b){ return (a.宽*a.高) - (b.宽*b.高); });
+  return JSON.stringify({链: 链.slice(0, 8)});
+})
+"""
+
+
+def 查落点(g, x, y):
+    """这个舞台坐标上，"含这个点"的节点链（外→内）。返回 {"链":[...]}。"""
+    try:
+        raw = g.eval("(%s)(%s,%s)" % (JS_落点.strip(), float(x), float(y)))
+        return json.loads(raw) if raw else {"err": "eval 返回空"}
+    except Exception as e:
+        return {"err": str(e)}
+
+
+def 判落点(链):
+    """从节点链里判断这个点值不值得点。返回 (可以点, 说明, 目标节点或None)。
+
+    规则（2026-10-28 17:15，治"点空"）：
+      · 从**最里层**往外找第一个"绑了 click 且不是全屏容器"的节点 → 就是按钮
+      · 整条链都没绑 click → 拒点（装饰红点就是这样骗人的）
+      · 只找到全屏容器 → 拒点（那是页面底板，点它必然空）
+    """
+    for n in (链 or []):        # 链已按面积从小到大排好，第一个有 click 的就是按钮
+        if n.get("有click") and not n.get("全屏"):
+            return (True, "落点=「%s」%dx%d" % (n.get("文") or n.get("类"),
+                                                n.get("宽", 0), n.get("高", 0)), n)
+    for n in (链 or []):
+        if n.get("有事件") and not n.get("全屏"):
+            return (True, "落点=「%s」%dx%d（没绑 click，但绑了其它事件）"
+                    % (n.get("文") or n.get("类"), n.get("宽", 0), n.get("高", 0)), n)
+    if 链:
+        深 = 链[0]
+        return (False, "这个点最里层是「%s」%dx%d，整条链都没绑点击 —— 点了也是空"
+                % (深.get("文") or 深.get("类"), 深.get("宽", 0), 深.get("高", 0)), None)
+    return (False, "这个点上面没有任何节点", None)
+
+
+# ============ JS 事件派发（2026-10-28 18:20，重大发现） ============
+# 事实：某个时刻起，Input.dispatchTouchEvent 完全失效 ——
+#   eval 能通、节点能读、坐标标定也正确，但触摸事件就是送不进游戏（发出去毫无反应）。
+#   而 `节点.event(Laya.Event.CLICK, new Laya.Event())` 一次就生效（登录页→公告页、世界地图→封地主城）。
+# 所以：**优先用引擎自己的事件派发，触摸只作兜底**。
+#   好处不只是"能用"：没有 70ms 按住、没有坐标换算、不怕窗口变化。
+JS_点 = r"""
+(function(kw){
+  var L = window.frames[1].Laya;
+  if (!L) return JSON.stringify({ok:false, err:"no Laya"});
+  function 有效(n){
+    var a=1.0,p=n;
+    for(var k=0;k<60&&p;k++){
+      if(p.visible===false) return 0;
+      var v=(typeof p.alpha==="number")?p.alpha:1; a*=v;
+      if(a<=0.001) return 0; p=p.parent;
+    }
+    return a;
+  }
+  // 只认"真能点"的事件；added/removed 是装饰层，绑了也不算按钮
+  function 能点(n){
+    try{
+      if (n.clickHandler) return true;
+      var ev = n._events ? Object.keys(n._events) : [];
+      for (var i=0;i<ev.length;i++){
+        var k = ev[i];
+        if (k==="click"||k==="mouseup"||k==="mousedown"||k==="touchend"||k==="touchbegin") return true;
+      }
+      return false;
+    }catch(e){ return false; }
+  }
+  var 精确=null, 模糊=null;
+  function walk(n, d, 可点祖){
+    if (!n || d>40) return;
+    if (!有效(n)) return;
+    var 本 = 能点(n) ? n : 可点祖;
+    var t = (typeof n.text==="string")?n.text:"";
+    var lb = (typeof n.label==="string")?n.label:"";
+    var hit = "";
+    if (t && t.indexOf(kw)>=0) hit = t;
+    else if (lb && lb.indexOf(kw)>=0) hit = lb;
+    if (hit && 本){
+      if (hit === kw) { if (!精确) 精确 = 本; }
+      else            { if (!模糊) 模糊 = 本; }
+    }
+    var ch = n._childs || n.children;
+    if (ch) for (var i=0;i<ch.length;i++) walk(ch[i], d+1, 本);
+  }
+  walk(L.stage, 0, null);
+  var 目标 = 精确 || 模糊;
+  if (!目标) return JSON.stringify({ok:false, err:"找不到「"+kw+"」"});
+  var 事件名 = [];
+  try { if (目标._events) 事件名 = Object.keys(目标._events); } catch(e){}
+  var 触发 = "none";
+  try {
+    var ev = new L.Event();
+    ev.setTo(L.Event.CLICK, 目标, 目标);
+    触发 = 目标.event(L.Event.CLICK, ev) === true ? "click" : "click-无监听";
+  } catch(e){ 触发 = "err:"+e; }
+  if (触发 === "click-无监听") {
+    try {
+      var ev2 = new L.Event();
+      ev2.setTo(L.Event.TOUCH_END, 目标, 目标);
+      if (目标.event(L.Event.TOUCH_END, ev2) === true) 触发 = "touchend";
+    } catch(e){}
+  }
+  return JSON.stringify({ok:true, 触发:触发,
+    类:(目标.constructor&&目标.constructor.name)||"?",
+    事件:事件名, 精确:!!精确});
+})
+"""
+
+
+def JS点(g, 文字):
+    """按文字找到控件，用 Laya 的事件派发直接触发。返回 dict（永远返回 dict）。"""
+    try:
+        raw = g.eval("(%s)(%s)" % (JS_点.strip(), json.dumps(文字, ensure_ascii=False)))
+        d = json.loads(raw) if raw else {}
+        if not isinstance(d, dict):
+            return {"ok": False, "err": "非预期返回（可能不是游戏环境）"}
+        return d
+    except Exception as e:
+        return {"ok": False, "err": str(e)}
 
 
 def _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms=70):
@@ -274,15 +481,64 @@ def _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms=70):
         time.sleep(0.12)
         return (True, "未校验")
     前 = _指纹(g)
+    try:
+        import 认屏
+        前页 = 认屏.认(g)
+    except Exception:
+        前页 = None
     time.sleep(0.06)
     自变 = (_指纹(g) != 前)      # 界面本来就在动？（倒计时、动画）
     g.tap(cx, cy, hold_ms=hold_ms, 后等=0)
-    ok, 说明 = _等变化(g, 前, 超时, 期望, 自变=自变)
+    ok, 说明 = _等变化(g, 前, 超时, 期望, 自变=自变, 前页=前页)
     return (ok, 说明)
 
 
+def _实质变化(g, 文字, 框前, 页前, 前字, 原说明):
+    """点完之后，目标本身到底变没变？（左总 2026-10-28 16:28「拒绝点错」）
+
+    为什么还要这一层：
+        光看"界面指纹变了"会把**动画/高亮**当成成功。
+        实测：点「政务奖励」——它多半是标题不是按钮，点下去动画闪一下、指纹变了，
+        于是报成功；但页面没变、按钮还在原地，下次又点一遍，白点还污染招式表。
+
+    但也不能只看"目标动没动"（2026-10-28 16:33 修正）：
+        点「任务」会**弹出一条任务条**，页面名还是主城、目标按钮也没动，
+        但界面上明明多了一堆字（任务/完成/官渡…）。这种是有效点击，不能误杀。
+
+    判成功的实质证据（满足任意一条）：
+        1. 页面名变了（换页，含变成"未知"= 有弹层叠上来）
+        2. 目标文字找不到了（按钮消失）
+        3. 目标位置变了（按钮换位置/换文字长度导致框变化）
+        4. **出现了点击前没有的文字**（面板/提示条/奖励弹窗叠上来）
+    都不是 = 只是闪了一下（动画/高亮），如实报 False，不当成功。
+    """
+    import 认屏
+    try:
+        页后 = 认屏.认(g)
+    except Exception:
+        页后 = None
+    if 页后 and 页后 != 页前:
+        return (True, 原说明 + "｜换页→%s" % 页后)
+    d2 = 找(g, 文字)
+    if not d2.get("ok"):
+        return (True, 原说明 + "｜目标已消失")
+    框后 = d2.get("框")
+    if 框后 and 框前 and 框后 != 框前:
+        return (True, 原说明 + "｜目标位移")
+    if 前字 is not None:
+        try:
+            新 = [w for w in 认屏.字面(g)
+                  if w and w not in 前字 and not _是数字(w)]
+        except Exception:
+            新 = []
+        if 新:
+            return (True, 原说明 + "｜新增文字 %s" % "、".join(新[:3]))
+    return (False, "点了但界面没有任何实质变化（只有动画/高亮，疑似无效）")
+
+
 def 点(g, 文字, 序号=0, 验证=True, 超时=0.8, 期望=None, 允许模糊=True,
-      允许遮挡=False, hold_ms=70, 点自身=False, 页面=None):
+      允许遮挡=False, hold_ms=70, 点自身=False, 页面=None, 实质校验=True,
+      优先JS=True):
     """点一个"文字所属的真实按钮"。返回 (是否成功, 详情 dict)。
 
     成功 = 点击前校验全过 + 点击后游戏状态确实变了。失败直接返回原因，
@@ -349,25 +605,71 @@ def 点(g, 文字, 序号=0, 验证=True, 超时=0.8, 期望=None, 允许模糊=
         d["原因"] = "只找到屏幕外的「%s」（隐藏页里的重复项），点了必然空" % d.get("文字")
         return (False, d)
     if d.get("遮挡") and not 允许遮挡:
-        d["原因"] = "按钮被其它层盖住（最上层 %s），点了不会有反应" % d.get("顶层类")
-        return (False, d)
+        # ★ 2026-10-28 17:49 修「疑似遮挡」：
+        #   登录页的「进入游戏」被一个**无文字的图层**盖着，那层自己也挂了事件
+        #   （就是页面遮罩：点哪儿都会进游戏）。按老逻辑一律拒点，结果登录页一步都走不了。
+        #   新判据：盖住它的是「有文字的控件」→ 真遮挡，拒点（那是另一个按钮）；
+        #            盖住它的是「无文字的图层」→ 疑似遮罩/装饰，允许试一次，点完照样验证。
+        if d.get("顶层文"):
+            d["原因"] = "按钮被另一个按钮「%s」盖住（最上层 %s），点了不会有反应" % (
+                d.get("顶层文"), d.get("顶层类"))
+            return (False, d)
+        d["疑似遮挡"] = True
+        d["说明"] = "被无文字图层盖住，当遮罩处理，试一次"
 
     框 = d["框"]
     尺寸 = d.get("尺寸") or [0, 0]
+    # ★ 2026-10-28 18:14 修：点自身=True 时，大框检查要用**文字自己的框**。
+    #   地图上的地名（濮阳/邺城）可点祖先是整页容器 640×1103，
+    #   以前先判大框、再切自身框，导致「点自身」永远被"框太大"拒掉。
+    if 点自身 and d.get("自身框"):
+        自 = d["自身框"]
+        框 = 自
+        尺寸 = [自[2] - 自[0], 自[3] - 自[1]]
+        d["用了自身框"] = True
     if 尺寸[0] > 大框上限 and 尺寸[1] > 大框上限:
         d["原因"] = ("目标框 %dx%d 太大（多半是多行合并的卡片，不是按钮），拒绝点击"
                      % (尺寸[0], 尺寸[1]))
         return (False, d)
-    # 点自身=True：按"文字自己的框"点。地图上的建筑名就是这种情况 ——
-    # 它的可点祖先是整页容器（框 = 全屏），按目标中心点会点到屏幕正中。
-    if 点自身 and d.get("自身框"):
-        框 = d["自身框"]
-        d["用了自身框"] = True
     cx = (框[0] + 框[2]) / 2.0
     cy = (框[1] + 框[3]) / 2.0
     d["点"] = (round(cx, 1), round(cy, 1))
 
+    前页 = None
+    前字 = None
+    if 实质校验 and 验证 and not 期望:
+        try:
+            import 认屏
+            前页 = 认屏.认(g)
+            前字 = set(认屏.字面(g))
+        except Exception:
+            前页 = None
+            前字 = None
+
+    # ---- 第一通道：JS 事件派发（2026-10-28 18:20）----
+    # 不带坐标、不用按住 70ms、不怕窗口变化；触摸管线被吞时这是唯一能走的路。
+    if 优先JS and 序号 == 0:
+        前 = _指纹(g) if 验证 else None
+        try:
+            r = JS点(g, 文字)
+        except Exception as e:
+            r = {"ok": False, "err": str(e)}
+        d["JS"] = r
+        if r.get("ok") and str(r.get("触发", "")).startswith(("click", "touchend")):
+            ok2, 说明2 = _等变化(g, 前, 超时, 期望, 前页=前页)
+            if ok2:
+                if 实质校验 and 验证 and not 期望:
+                    ok2, 说明2 = _实质变化(g, 文字, 框, 前页, 前字, 说明2)
+                if ok2:
+                    d["方式"] = "JS事件(%s)" % r.get("触发")
+                    d["校验"] = 说明2
+                    return (True, d)
+        # JS 触发了但界面没动，或者压根没找到 → 落到下面的触摸兜底
+
     ok, 说明 = _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms)
+    if ok and 实质校验 and 验证 and not 期望:
+        # 有 期望 的时候已经有硬判据了，不用再复核
+        ok, 说明 = _实质变化(g, 文字, 框, 前页, 前字, 说明)
     d["校验"] = 说明
     if not ok:
         d["原因"] = "点了但" + 说明 + "（不换位置硬试）"
@@ -383,10 +685,31 @@ def 点框(g, 框, 验证=True, 超时=0.8, 期望=None, hold_ms=70):
                  "原因": "" if ok else "点了但" + 说明})
 
 
-def 点坐标(g, cx, cy, 验证=True, 超时=0.8, 期望=None, hold_ms=70):
-    """只有坐标（舞台）时的最后手段 —— 仍然带后校验，点空了会如实报 False。"""
+def 点坐标(g, cx, cy, 验证=True, 超时=0.8, 期望=None, hold_ms=70, 要查落点=True):
+    """只有坐标（舞台）时的最后手段。
+
+    ★ 2026-10-28 17:15 起：点之前先查这个点上最上层是谁、绑没绑点击。
+      没绑就**拒点**——今天在装饰红点 (127,92) 上白点了 7 次，就是缺这一查。
+      整屏容器也不算按钮（那是页面底板，点它必然空）。
+    """
+    d = {"点": (round(cx, 1), round(cy, 1))}
+    if 要查落点:
+        r = 查落点(g, cx, cy)
+        可以, 说明, 目标 = 判落点(r.get("链"))
+        d["落点"] = 说明
+        if not 可以:
+            d["原因"] = 说明 + "，拒点"
+            return (False, d)
+        d["落点尺寸"] = [目标.get("宽", 0), 目标.get("高", 0)]
+        if (目标.get("宽", 0) < 8) or (目标.get("高", 0) < 8):
+            d["原因"] = ("落点只有 %dx%d 像素，太小点不准，拒点"
+                         % (目标.get("宽", 0), 目标.get("高", 0)))
+            return (False, d)
     ok, 说明 = _点舞台(g, cx, cy, 验证, 超时, 期望, hold_ms)
-    return (ok, {"点": (round(cx, 1), round(cy, 1)), "校验": 说明})
+    d["校验"] = 说明
+    if not ok:
+        d["原因"] = "点了但" + 说明 + "（不换位置硬试）"
+    return (ok, d)
 
 
 def 文本(g):
