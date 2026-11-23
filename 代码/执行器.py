@@ -1,251 +1,312 @@
 # -*- coding: utf-8 -*-
+"""执行器.py —— 把决策器选出的任务 id，翻译成真机动作。
+
+设计原则：
+    · 每个执行函数签名统一：f(g) -> (成功: bool, 说明: str)
+    · 只做「已验证」的动作；没验证过的返回 (False, '未实现')，绝不现场瞎试
+    · 所有验收都看**数值/状态变化**，不看「按钮点了没」
+
+注册表在 表 里。新增玩法 = 世界.json 加一条 + 这里加一个函数。
 """
-执行器.py —— 让"我"只出一次力，Python 连跑几十步（左总 2026-10-28 11:20）
-
-左总的疑问：「固定化流程这么多、游戏内容这么杂，写不完吧？」
-对，写不完。所以**流程不预先写死，我现场生成**，Python 只负责把它跑完。
-
-三层分工：
-    目标层（人）      说"把开放粮仓做完"
-    计划层（AI）      现场生成一小段动作序列（几行 JSON），只出这一次力
-    执行层（本文件）  连续执行动作、每步校验、失败即停，把现场带回来
-
-执行层只有 8 个动作，就能表达几乎所有界面操作 —— 这就是"固定"的部分：
-    点 / 点坐标 / 等 / 等页 / 有 / 没有 / 重复 / 记
-
-为什么不怕游戏"杂"：
-    动作是通用的（点文字、等页面），不依赖具体任务；
-    流程是现场生成的（今天要做的和昨天不一样，就生成不同的序列）；
-    每步都重新认屏，所以弹窗、网络延迟、页面跳转都能被发现，失败就停、不瞎试。
-
-序列示例（这才是要我写的东西，不是几百行 Python）：
-    [
-      {"有": "前往"},                       # 前提检查
-      {"点": "前往"},                        # 点一个按钮（自带双层校验）
-      {"等页": "调兵面板", "超时": 3},        # 等页面出现
-      {"点": "出发"},
-      {"等到": {"没有": "前往"}, "最多": 20}, # 循环到条件满足
-      {"记": "完成"}
-    ]
-
-用法
-    import 执行器
-    执行器.跑(g, 序列)          # 返回 {"ok","步","失败","页面"}
-"""
-import json
+import os
 import time
 
-# 单步最长等多久（秒）；超过就判失败，绝不无限等
-默认超时 = 3.0
+表 = {}
 
 
-def _取(d, *键, 默认=None):
-    for k in 键:
-        if k in d:
-            return d[k]
-    return 默认
+def 注册(玩法id):
+    def deco(fn):
+        表[玩法id] = fn
+        return fn
+    return deco
 
 
-def _页面不对(步, 当前页):
-    """步里声明了「页面」而当前不在那一页 → 返回原因，否则 None。
+# ─────────────────────────── 领奖 ───────────────────────────
 
-    为什么要这一条（左总 2026-10-28 15:40「拒绝点错」）：
-        老版本只校验"这个点在不在、能不能点"，不校验"该不该在这一页点"。
-        弹窗一延迟、页面一抖，照样能在错的页面上点到同名按钮 —— 那是点错，不是点空。
-        招式库里每一步都带着当时所在页面，回放时逐跳核对。
-    当前页 为 None 表示调用方没给（老调用路径），此时不拦，保持老行为。
-    """
-    要页 = 步.get("页面")
-    if 要页 and 当前页 and 当前页 != 要页:
-        return "这一步只能在「%s」上做，现在在「%s」" % (要页, 当前页)
-    return None
+@注册("领奖_封地气泡")
+def _领封地气泡(g):
+    """封地建筑上的「可领取」。用 建筑.列() 找，不猜坐标。"""
+    import 建筑
+    import 页
+    import 调
 
-
-def _动作(g, 步, 说, 当前页=None):
-    """执行一条动作，返回 (成功, 说明)。不抛异常，失败就说清楚为什么。"""
-    import 点字
-    import 认屏
-
-    why = _页面不对(步, 当前页)
-    if why:
-        说("✗ 拒跑：" + why)
-        return (False, "页面不对：" + why)
-
-    if "记" in 步:
-        说(str(步["记"]))
-        return (True, "记")
-
-    # 关面板：退出键是没有文字的图形箭头，交给 面板.关 用 JS 现场找（左总 2026-10-28）
-    if "关面板" in 步:
-        import 面板
-        ok, 说明 = 面板.关(g, 打印=False)
-        说(("✓ " if ok else "✗ ") + "关面板：" + 说明)
-        return (ok, 说明)
-
-    if "点自身" in 步:
-        kw = 步["点自身"]
-        ok, d = 点字.点(g, kw, 点自身=True,
-                        超时=float(_取(步, "超时", 默认=0.8)),
-                        期望=_取(步, "期望"))
-        说明 = d.get("校验") or d.get("原因") or ""
-        说(("✓ " if ok else "✗ ") + "点「%s」(按文字框) %s" % (kw, 说明))
-        return (ok, 说明)
-
-    if "点" in 步:
-        kw = 步["点"]
-        ok, d = 点字.点(g, kw,
-                        序号=int(_取(步, "序号", 默认=0)),
-                        超时=float(_取(步, "超时", 默认=0.8)),
-                        期望=_取(步, "期望"),
-                        允许模糊=bool(_取(步, "允许模糊", 默认=True)),
-                        允许遮挡=bool(_取(步, "允许遮挡", 默认=False)))
-        说明 = d.get("校验") or d.get("原因") or d.get("err") or ""
-        说(("✓ " if ok else "✗ ") + "点「%s」 %s" % (kw, 说明))
-        return (ok, 说明)
-
-    if "点坐标" in 步:
-        x, y = 步["点坐标"][0], 步["点坐标"][1]
-        ok, d = 点字.点坐标(g, x, y, 超时=float(_取(步, "超时", 默认=0.8)))
-        说明 = d.get("校验") or d.get("原因") or ""
-        说(("✓ " if ok else "✗ ") + "点坐标(%.0f,%.0f) %s" % (x, y, 说明))
-        return (ok, 说明)
-
-    if "有" in 步:
-        kw = 步["有"]
-        d = 点字.找(g, kw)
-        ok = bool(d.get("ok")) and not d.get("屏外")
-        说(("✓ " if ok else "✗ ") + "界面有「%s」= %s" % (kw, ok))
-        return (ok, "有=%s" % ok)
-
-    if "没有" in 步:
-        kw = 步["没有"]
-        d = 点字.找(g, kw)
-        ok = not (d.get("ok") and not d.get("屏外"))
-        说(("✓ " if ok else "✗ ") + "界面没有「%s」= %s" % (kw, ok))
-        return (ok, "没有=%s" % ok)
-
-    if "等" in 步:
-        kw = 步["等"]
-        截止 = time.time() + float(_取(步, "超时", 默认=默认超时))
-        while time.time() < 截止:
-            if 点字.找(g, kw).get("ok"):
-                说("✓ 等到「%s」" % kw)
-                return (True, "出现")
-            time.sleep(0.05)
-        说("✗ 等「%s」超时" % kw)
-        return (False, "超时未见")
-
-    if "等页" in 步:
-        名 = 步["等页"]
-        截止 = time.time() + float(_取(步, "超时", 默认=默认超时))
-        while time.time() < 截止:
-            当前 = 认屏.认(g)
-            if 当前 == 名:
-                说("✓ 已到「%s」" % 名)
-                return (True, "到了")
-            time.sleep(0.06)
-        说("✗ 等页面「%s」超时，现在是「%s」" % (名, 认屏.认(g)))
-        return (False, "页面不对")
-
-    if "重复" in 步:
-        子 = 步.get("做") or []
-        n = int(_取(步, "重复", 默认=1))
-        for i in range(n):
-            for s2 in 子:
-                ok, why = _动作(g, s2, 说, 当前页)
-                if not ok:
-                    return (False, "第%d轮：%s" % (i + 1, why))
-        return (True, "重复%d轮完成" % n)
-
-    if "等到" in 步:
-        子 = 步.get("做") or []
-        条件 = 步["等到"]
-        最多 = int(_取(步, "最多", 默认=15))
-        for i in range(最多):
-            okc, _ = _动作(g, 条件, lambda *_: None, 当前页)     # 静默判条件
-            if okc:
-                说("✓ 条件满足（第 %d 轮）" % (i + 1))
-                return (True, "条件满足")
-            for s2 in 子:
-                ok, why = _动作(g, s2, 说, 当前页)
-                if not ok:
-                    return (False, "第%d轮：%s" % (i + 1, why))
-        说("✗ 循环 %d 轮后条件仍未满足" % 最多)
-        return (False, "循环用尽")
-
-    return (False, "不认识的动作：%s" % json.dumps(步, ensure_ascii=False))
-
-
-def 跑(g, 序列, 打印=True, 上屏=False, 记页=False, 最长时间=0.0):
-    """把一段动作序列连续执行完。任一步失败立即停，不往下猜。
-
-    记页=True：每步执行前认一次屏，把"当时在哪一页"记进 页迹，
-               并把它当页面守卫（步里写了「页面」就必须对得上）。
-               学招式时用它；平时别开，每步多花约 30ms。
-    最长时间：整段序列的总时长上限（秒，0=不限）。防"卡在半路慢慢磨"。
-
-    返回 {"ok", "步": [每步行], "失败", "页面", "耗时", "页迹"}
-    """
-    import 认屏
-    行 = []
-    页迹 = []
-
-    def 说(t):
-        行.append(t)
-        if 打印:
-            print("   " + t, flush=True)
-        if 上屏:
-            try:
-                g.日志(t)
-            except Exception:
-                pass
-
-    t0 = time.time()
-    for i, 步 in enumerate(序列):
-        # 总时长保险丝：卡住不动也不许一直耗下去（拒绝死循环）
-        if 最长时间 and (time.time() - t0) > 最长时间:
-            return {"ok": False, "步": 行, "页迹": 页迹,
-                    "失败": "第%d步前已超总时长 %.0fs，停手" % (i + 1, 最长时间),
-                    "页面": 认屏.认(g), "耗时": round(time.time() - t0, 2)}
-        当前页 = None
-        if 记页:
-            try:
-                当前页 = 认屏.认(g)
-            except Exception:
-                当前页 = "未知"
-            页迹.append(当前页)
+    页.到(g, "封地")
+    time.sleep(0.8)
+    d = 建筑.列(g)
+    if not d.get("ok"):
+        return (False, "列建筑失败：%s" % d.get("err"))
+    可领 = [b for b in (d.get("建筑") or []) if b.get("可领取")]
+    if not 可领:
+        return (True, "没有可领取的建筑（跳过）")
+    好 = 0
+    for b in 可领[:3]:
         try:
-            ok, why = _动作(g, 步, 说, 当前页)
-        except Exception as e:
-            ok, why = False, "异常：%s" % e
-            if 打印:
-                print("   ✗ 第%d步异常：%s" % (i + 1, e), flush=True)
-        if not ok:
-            return {"ok": False, "步": 行, "失败": "第%d步 %s" % (i + 1, why),
-                    "页面": 认屏.认(g), "耗时": round(time.time() - t0, 2),
-                    "页迹": 页迹}
-    结束 = 认屏.认(g)
-    说("完成 %d 步，用时 %.2fs，停在「%s」" % (len(序列), time.time() - t0, 结束))
-    return {"ok": True, "步": 行, "失败": None, "页面": 结束,
-            "耗时": round(time.time() - t0, 2), "页迹": 页迹}
+            ok, r = 建筑.开(g, 坐标=(b.get("x"), b.get("y")))
+            if not ok:
+                continue
+            # ★ 自检修正：建筑.点() 返回的是 **dict**（点字.JS点 的原样返回），
+            #   不是 (bool, str)。原来写 `ok2, r2 = 建筑.点(...)` 会在真机直接抛
+            #   ValueError（dict 解包成两个值），必须按 dict 判 ok。
+            r2 = 建筑.点(g, "可领取")
+            if isinstance(r2, dict) and r2.get("ok"):
+                好 += 1
+                time.sleep(0.6)
+                for _ in range(2):
+                    import 认屏
+                    if any("任意区域" in w for w in 认屏.字面(g)):
+                        调.鼠标点(g, 320, 820, 后等=1.0)
+                    else:
+                        break
+        except Exception:
+            continue
+    return (好 > 0, "领了 %d 个建筑" % 好)
+
+
+@注册("领奖_章节")
+def _领章节(g):
+    """领章节任务的「领取」奖励。
+
+    ★ 2026-11-12 16:12 真机 bug：原来只要「点了几次」就报成功，
+      结果它连跑 26 次、每次都报「领了 2 处」——那 2 个「领取」根本不是任务奖励
+      （或是点不动的残留），按钮一直没消失。
+      ⇒ 现在改成**前后对比数量**：点完后「领取」数量必须减少，否则算失败。
+    """
+    import json
+    import time
+
+    import 调
+    import 认屏
+    import 看页
+
+    def 领取数():
+        d = json.loads(g.eval(看页.JS))
+        return [o for o in d["节点"]
+                if o["vis"] and o["x"] is not None
+                and 0 <= o["x"] <= 640 and 0 <= o["y"] <= 1096
+                and (o["text"] or "").strip() == "领取"]
+
+    调.鼠标点(g, 307, 935, 后等=2.0)
+    time.sleep(0.6)
+    前 = 领取数()
+    if not 前:
+        return (True, "章节没有可领的（跳过）")
+    已点 = 0
+    for o in 前[:5]:
+        调.鼠标点(g, o["x"] + o["w"] // 2, o["y"] + o["h"] // 2, 后等=1.6)
+        已点 += 1
+        time.sleep(0.5)
+        for _ in range(2):
+            if any("任意区域" in w for w in 认屏.字面(g)):
+                调.鼠标点(g, 320, 820, 后等=1.0)
+            else:
+                break
+    后 = 领取数()
+    if len(后) < len(前):
+        return (True, "领到 %d 处（剩 %d）" % (len(前) - len(后), len(后)))
+    # 数量没变 = 这些「领取」点不动，不是真奖励
+    return (False, "点了 %d 个「领取」但一个都没消失（剩 %d），判据失效" % (已点, len(后)))
+
+
+# ─────────────────────────── 封地 ───────────────────────────
+
+@注册("封地_升级")
+def _封地升级(g):
+    """升一级 + 加速完工。注意：加速用 建设.加速一次()，不是 建筑.确认升级()。"""
+    import 建筑
+    import 建设
+    import 页
+
+    页.到(g, "封地")
+    time.sleep(0.8)
+    q = 建筑.队列(g)
+    if q[0] and len(q[0]) >= q[1]:
+        # 队列满，先加速清位
+        for 名 in list(q[0])[:2]:
+            建设.加速一次(g, 名)
+        q = 建筑.队列(g)
+        if q[0] and len(q[0]) >= q[1]:
+            return (False, "队列满且加速没清掉：%s" % (q,))
+    r = 建筑.升级全部(g, 最多=1, 连败上限=1)
+    if not r[0]:
+        return (False, "没有可升级建筑")
+    名 = r[1][0]
+    # 加速到完工
+    for _ in range(10):
+        q = 建筑.队列(g)
+        if not any(名.split()[0] in (x or "") for x in (q[0] or [])):
+            break
+        建设.加速一次(g, 名.split()[0])
+        time.sleep(0.3)
+    return (True, "升级 %s" % 名)
+
+
+# ─────────────────────────── 政务 ───────────────────────────
+
+@注册("政务_支援")
+def _政务支援(g):
+    """零战斗政务：接受 → 前往 → 捐赠 → 交付。全流程已在 16:4x 验证。
+
+    ★ 用子进程调 政务流水线.py，而不是 import —— 那个脚本是「脚本」不是「模块」，
+      import 会把它的模块级初始化（起服务、标定坐标）全部再跑一遍，既慢又容易打架。
+    """
+    import subprocess
+    import sys
+
+    脚本 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "政务流水线.py")
+    try:
+        p = subprocess.run([sys.executable, "-u", 脚本, "1"],
+                           capture_output=True, text=True, timeout=240,
+                           encoding="utf-8", errors="replace")
+        输出 = (p.stdout or "") + (p.stderr or "")
+        if "✅ 交付完成" in 输出:
+            return (True, "政务支援完成")
+        if "没有捐献类任务" in 输出:
+            return (True, "没有捐献类任务（跳过）")
+        return (False, "政务流水线失败：%s" % 输出.strip().splitlines()[-1:])
+    except Exception as e:
+        return (False, "政务流水线异常：%s" % e)
+
+
+# ─────────────────────────── 异族 ───────────────────────────
+
+@注册("异族_简单")
+def _异族(g):
+    """讨伐异族据点（11~12 波那种）。全流程 2026-11-11 真机验证过。
+
+    ★ 三条今天用血换来的判据，别改：
+      ① 找「入侵」图标：**不能按宽度过滤**（文字节点只有 30×16，imgPanel 才是 76×106）；
+         也不能只看屏内 —— 标签经常在屏幕边缘外，要按它的 y 反推拖图距离。
+      ② 「进攻」按钮有多颗，必须按 y 取**最下面**那颗（面板里那颗）。
+      ③ 战斗**自动打**，不需要点「下一战」；一波打完会浮出「离开」按钮 **(299,545)**，
+         点它 = 结束整场。判断进度只看「累计击败 x/y」，不要用时间判断。
+    """
+    import json
+    import 认屏
+    import 调
+    import 看页
+    import 地图
+    import time as _t
+
+    def 扫(k, 宽=70, 屏内=True):
+        d = json.loads(g.eval(看页.JS))
+        out = []
+        for n in d["节点"]:
+            if n["x"] is None or k not in (n["text"] or "") or (n["w"] or 0) < 宽:
+                continue
+            if 屏内 and not (n["vis"] and 0 <= n["x"] <= 640 and 0 <= n["y"] <= 1096):
+                continue
+            out.append(n)
+        return out
+
+    def 字():
+        return {w.strip() for w in 认屏.字面(g) if w.strip()}
+
+    # 1) 找入侵图标（屏外就朝它拖）
+    图标 = None
+    for i in range(4):
+        all_ = 扫("入侵", 屏内=False)
+        屏内 = [n for n in all_ if n["vis"] and 0 <= n["x"] <= 640 and 0 <= n["y"] <= 1096]
+        if 屏内:
+            图标 = sorted(屏内, key=lambda n: n["y"])[0]
+            break
+        if not all_:
+            break
+        n = all_[0]
+        dy = max(-400, min(400, 400 - n["y"]))
+        地图.拖(g, 0, dy)
+        _t.sleep(0.8)
+    if not 图标:
+        return (False, "视野内外都没有入侵据点")
+
+    调.鼠标点(g, 图标["x"] + 8, 图标["y"] + 8, 后等=2.0)
+    _t.sleep(0.5)
+    if "异族入侵" not in "".join(字()):
+        return (False, "没弹出异族入侵面板")
+
+    # 2) 进攻（取 y 最大的那颗）
+    q = sorted([n for n in 扫("进攻", 20) if n["vis"]],
+               key=lambda n: -n["y"])
+    if not q:
+        return (False, "面板里没有进攻按钮")
+    调.鼠标点(g, q[0]["x"] + q[0]["w"] // 2, q[0]["y"] + q[0]["h"] // 2, 后等=2.6)
+    _t.sleep(1.0)
+
+    # 3) 部队在不在本城
+    W = 字()
+    if any("本城没有部队" in w for w in W):
+        return (False, "本城没有部队，需要先调兵（3~13 分钟），本次跳过")
+    if "出发" not in W:
+        return (False, "没到部队面板")
+
+    b = sorted([n for n in 扫("出发", 0) if n["vis"]], key=lambda n: -n["y"])
+    if not b:
+        return (False, "没有出发按钮")
+    调.鼠标点(g, b[0]["x"] + b[0]["w"] // 2, b[0]["y"] + b[0]["h"] // 2, 后等=2.0)
+    _t.sleep(1.0)
+    if 认屏.认(g) not in ("武将详情",):
+        return (False, "出发后没进战斗（%s）" % 认屏.认(g))
+
+    # 4) 等战斗：只看「累计击败 x/y」，满则结束
+    最后 = ""
+    停滞 = 0
+    截止 = _t.time() + 300          # 最多 5 分钟（16 波约 4 分钟）
+    满 = False
+    while _t.time() < 截止:
+        W = 字()
+        p = [w for w in W if w.startswith("累计击败")]
+        现 = p[0] if p else ""
+        if 现 and 现 != 最后:
+            最后 = 现
+            停滞 = 0
+        else:
+            停滞 += 3
+        if 现 and "/" in 现:
+            a, bb = 现.split("：")[-1].split("/")
+            if a.strip() == bb.strip():
+                满 = True
+                _t.sleep(2.5)
+                break
+        if 停滞 >= 60:
+            break
+        _t.sleep(3)
+
+    # 5) 战斗结束的「离开」在正中 (299,545)，是图片不是文字
+    if 认屏.认(g) == "武将详情":
+        调.鼠标点(g, 299, 545, 后等=2.6)
+        _t.sleep(1.2)
+
+    # 6) 领奖
+    if "可领取" in 字():
+        y = [n for n in 扫("可领取", 0) if n["vis"]]
+        if y:
+            调.鼠标点(g, y[0]["x"] + y[0]["w"] // 2, y[0]["y"] + y[0]["h"] // 2, 后等=2.2)
+            _t.sleep(0.8)
+            for _ in range(3):
+                if any("任意区域" in w for w in 字()):
+                    调.鼠标点(g, 320, 820, 后等=1.1)
+                else:
+                    break
+        return (True, "讨伐完成并领奖（%s）" % 最后)
+    return (满, "讨伐结束（%s）但没看到可领取" % 最后)
+
+
+# ─────────────────────────── 未实现 ───────────────────────────
+
+def 执行(g, 玩法id):
+    fn = 表.get(玩法id)
+    if not fn:
+        return (False, "未实现：%s（世界模型里有，执行器还没接）" % 玩法id)
+    try:
+        return fn(g)
+    except Exception as e:
+        return (False, "异常：%s" % e)
+
+
+def 已实现():
+    return sorted(表.keys())
 
 
 if __name__ == "__main__":
-    import sys
-    序列 = json.loads(sys.argv[1]) if len(sys.argv) > 1 else []
-    if not 序列:
-        print(__doc__)
-        sys.exit(1)
-    try:
-        import 服
-        g = 服.接()
-    except Exception:
-        import 连接
-        g = 连接.Game(verbose=False)
-        g.port = 62000
-        g.connect()
-    import 找字
-    找字.自标定(g)
-    r = 跑(g, 序列)
-    print(json.dumps(r, ensure_ascii=False))
-    sys.exit(0 if r["ok"] else 2)
+    print("已实现的执行器：")
+    for k in 已实现():
+        print("  ·", k)

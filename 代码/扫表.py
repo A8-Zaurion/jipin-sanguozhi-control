@@ -60,14 +60,39 @@ JS_扫 = r"""
 """
 
 
-def 扫(g):
-    """一次拿回所有可点元素。返回 [{文,自文,x,y,w,h,显,层}]"""
-    try:
-        raw = g.eval(JS_扫.strip())
-        d = raw if isinstance(raw, dict) else json.loads(raw)
-        return d.get("元素") or []
-    except Exception:
-        return []
+def 扫(g, 等稳=False, 最多=5, 间隔=0.02):
+    """一次拿回所有可点元素。返回 [{文,自文,x,y,w,h,显,层}]
+
+    等稳=True：连续两次扫出来的条数一致才返回（切页瞬间树是半截的）。
+
+    为什么要等稳（2026-10-29 23:20 实测）：
+        切页签后立刻扫，同一页一会儿是 9~10 个「领取」，一会儿是 0 个 ——
+        不是游戏没画完，是这棵节点树在重建途中被读到一半。
+        只差 10~20ms 的等待，却能让"有没有可领奖励"这种判断随机翻车。
+        凡是拿扫描结果做判断的地方，都该用 等稳=True。
+    """
+    if not 等稳:
+        try:
+            raw = g.eval(JS_扫.strip())
+            d = raw if isinstance(raw, dict) else json.loads(raw)
+            return d.get("元素") or []
+        except Exception:
+            return []
+
+    上一次 = None
+    for i in range(最多):
+        try:
+            raw = g.eval(JS_扫.strip())
+            d = raw if isinstance(raw, dict) else json.loads(raw)
+            这次 = d.get("元素") or []
+        except Exception:
+            这次 = []
+        if 上一次 is not None and len(这次) == len(上一次) and 这次:
+            return 这次
+        上一次 = 这次
+        if i < 最多 - 1:
+            time.sleep(间隔)
+    return 上一次 or []
 
 
 def 找(g, 文字, 宽=None, 高=None, 只要屏内=True, 只要可见=True):

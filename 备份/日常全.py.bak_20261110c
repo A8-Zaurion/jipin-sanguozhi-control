@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""日常全.py —— 唯一总入口：一条命令把整天免费日常全跑完。
+
+★ 为什么有这个文件（左总 2026-11-10 16:1x 明确）
+    左总原话：「日常.bat（封地五支）和 日常跑.py（领奖六页签）我一直没用过，
+    我是打算让 AI 去调用的，我只需要点击启动就行了，所以应该没有留着给我点击的必要」。
+    ⇒ 不再留两条分立的、要人去记去点的手动链。
+    ⇒ 合成**一条** `python run.py daily`：AI 接手调它、日常.bat 也调它，顺序只此一处。
+    ⇒ 日常跑.py 降级成总链第 1 步；各子模块一个都不改。
+
+★ 做法（照「AI 教一遍、Python 抄」）
+    subprocess 逐条复用 run.py 现有命令 —— 零侵入、每条各自连接，
+    一条卡住不会把脏状态带给下一条。
+    每步之前补「清场 + 回封地」：说明.txt 已记「跨板块连跑前不回封地，
+    封地命令会读成『未知』」。
+    开头 / 结尾各读一次元宝（连读取稳定值，避开重绘瞬间的误读），少了就报警。
+
+用法：
+    python run.py daily       真跑全链（7 步）
+    python run.py daily 看    只列 7 步，不连通道、不点任何按钮
+    python 代码/日常全.py      同上（直接跑也行）
+
+★ 回滚：删掉本文件 + 去掉 run.py 里的 daily 分支 + 覆盖回 .bak_20261110b 五份。
+"""
+import os
+import sys
+import time
+import subprocess
+
+代码 = os.path.dirname(os.path.abspath(__file__))
+根 = os.path.dirname(代码)
+
+# (名字, 命令参数, 执行前是否要回封地)
+# ★ 顺序 = 2026-11-10 真机一步一步验通的顺序，别随手换。
+步骤 = [
+    ("领奖六页签", [os.path.join(代码, "日常跑.py")], 代码, False),
+    ("封地一轮",   [os.path.join(根, "run.py"), "day"],        根, True),
+    ("绿牌连升",   [os.path.join(根, "run.py"), "build", "做"], 根, True),
+    ("资源气泡",   [os.path.join(根, "run.py"), "res"],         根, True),
+    ("兵营训练",   [os.path.join(根, "run.py"), "train", "做"],  根, True),
+    ("驿馆抽奖",   [os.path.join(根, "run.py"), "lottery"],      根, True),
+    ("每日许愿",   [os.path.join(根, "run.py"), "wish", "做"],   根, True),
+]
+
+单步超时 = 300          # 秒；某条卡死别拖住整链
+
+
+def _稳定元宝(g, 最多=4):
+    """连读取稳定值。★ 11-10 踩过：页面重绘瞬间会读到 10（实际 866），
+    单次读数当守卫会误报，所以必须连续两次相同才认。"""
+    上 = None
+    for _ in range(最多):
+        try:
+            v = __import__("技能升级").元宝(g)
+        except Exception:
+            v = None
+        if v is not None and v == 上:
+            return v
+        上 = v
+        time.sleep(0.2)
+    return 上
+
+
+def _取连接():
+    import 连接
+    g = 连接.Game(verbose=False)
+    g.connect()
+    return g
+
+
+def _回封地():
+    """清残留操作条 + 切回封地。每步前做一次，避免上一支把页面带去别处。"""
+    try:
+        import 探, 页
+        g = _取连接()
+    except Exception as e:
+        return (False, "连不上通道：%s" % e)
+    try:
+        try:
+            探.清场(g)
+        except Exception:
+            pass
+        ok = 页.到(g, "封地")
+        return (bool(ok), "回封地 %s" % ("✓" if ok else "✗"))
+    finally:
+        try:
+            g.close()
+        except Exception:
+            pass
+
+
+def 主():
+    参 = sys.argv[1:]
+    只看 = any(x in ("看", "dry", "list") for x in 参)
+
+    print("[日常全] 唯一总链 · python run.py daily")
+    print("  共 %d 步：%s" % (len(步骤), " → ".join(s[0] for s in 步骤)))
+    if 只看:
+        for i, (名, 命, _, 回) in enumerate(步骤, 1):
+            print("    %d. %-8s %s%s" % (i, 名, " ".join(os.path.basename(x) for x in 命),
+                                        "   [先回封地]" if 回 else ""))
+        print("  （只看模式，没连通道、没点任何按钮）")
+        return 0
+
+    import 通道
+    if not 通道.端口在听(62000):
+        print("  ✗ 62000 调试通道没在听 → 先开 启动.bat 并进游戏，本链一步没跑")
+        return 2
+
+    元0 = None
+    try:
+        g = _取连接()
+        try:
+            元0 = _稳定元宝(g)
+        finally:
+            g.close()
+    except Exception as e:
+        print("  ⚠ 开场元宝读不到（%s），继续跑，结尾仍会复核" % e)
+    print("  开场元宝：%s" % ("读不到" if 元0 is None else 元0))
+    print()
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    结果 = []
+    t总 = time.time()
+    for i, (名, 命, 工作目录, 回) in enumerate(步骤, 1):
+        print("[%d/%d] %s" % (i, len(步骤), 名), flush=True)
+        if 回:
+            ok, 说 = _回封地()
+            print("    预处理：%s" % 说, flush=True)
+            if not ok:
+                print("    ✗ 回不了封地 → 停手，后面 %d 步不跑" % (len(步骤) - i), flush=True)
+                结果.append((名, "跳过", "回封地失败", 0))
+                break
+        t0 = time.time()
+        try:
+            r = subprocess.run([sys.executable] + 命, cwd=工作目录, env=env,
+                               timeout=单步超时)
+            rc = r.returncode
+            说 = "完成" if rc == 0 else "返回码 %d" % rc
+        except subprocess.TimeoutExpired:
+            rc, 说 = -1, "超时 %ds" % 单步超时
+        except Exception as e:
+            rc, 说 = -1, "起不来：%s" % e
+        耗时 = round(time.time() - t0)
+        结果.append((名, "✓" if rc == 0 else "✗", 说, 耗时))
+        print("    %s %s %ds" % ("✓" if rc == 0 else "✗", 说, 耗时), flush=True)
+        if rc != 0:
+            print("    ✗ 这步没成 → 按保险「一个动作没成功立刻停手」，后面不跑", flush=True)
+            break
+        print(flush=True)
+
+    print("=" * 46)
+    print("[日常全] 汇总｜总耗时 %ds" % round(time.time() - t总))
+    for 名, 标, 说, 秒 in 结果:
+        print("    %s %-8s %-10s %ds" % (标, 名, 说, 秒))
+
+    try:
+        g = _取连接()
+        try:
+            元1 = _稳定元宝(g)
+        finally:
+            g.close()
+        if 元0 is None or 元1 is None:
+            print("    元宝复核：读不到（%s → %s），以台账为准" % (元0, 元1))
+        elif 元1 < 元0:
+            print("    ⚠⚠ 元宝 %s → %s 少了 %s，立刻查台账 / 监工！" % (元0, 元1, 元0 - 元1))
+        else:
+            print("    元宝 %s → %s ✅ 没少" % (元0, 元1))
+    except Exception as e:
+        print("    元宝复核读不到（%s），以台账为准" % e)
+    print("    台账：python run.py log")
+    return 0 if all(x[1] == "✓" for x in 结果) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(主())

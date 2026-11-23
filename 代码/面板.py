@@ -170,19 +170,26 @@ def 强关(g, 打印=False):
 
 JS_底栏 = r"""
 (function(名){
-  var L=window.frames[1].Laya, 中=null;
+  var L=window.frames[1].Laya, 中=null, 文=null;
   function 见(n){ var p=n,k=0; while(p&&k++<60){ if(p.visible===false) return false; p=p.parent; } return true; }
-  function walk(n,d){ if(!n||d>45||中) return;
+  function walk(n,d){ if(!n||d>45) return;
     try{
       if(typeof n.text==='string' && n.text===名 && 见(n)){
         var pt=n.localToGlobal(new L.Point(0,0));
-        if (pt.y > 960) 中={x:Math.round(pt.x+(n.width||0)/2), y:Math.round(pt.y+(n.height||0)/2)};
+        if (pt.y > 960 && !文) 文={x:Math.round(pt.x+(n.width||0)/2), y:Math.round(pt.y+(n.height||0)/2),
+                                    tx:Math.round(pt.x), ty:Math.round(pt.y),
+                                    tw:Math.round(n.width||0), th:Math.round(n.height||0)};
       }
     }catch(e){}
     var c=n._childs||n.children; if(c) for(var i=0;i<c.length;i++) walk(c[i],d+1);
   }
   walk(L.stage,0);
-  return JSON.stringify(中||{err:"底栏没有「"+名+"」"});
+  if(!文) return JSON.stringify({err:"底栏没有「"+名+"」"});
+  // ★ 真能点的是**图标本身**，文字只是下面的标签（2026-10-30 20:5x 实测：
+  //   按文字中心 (80,1103) 点"世界"毫无反应，点图标 (44,1068) 立刻切到世界地图）。
+  //   图标中心 ≈ 文字左边缘 +10，纵向在文字顶部再往上 40。
+  中 = {x: 文.tx + 10, y: 文.ty - 40, 中x: 文.x, 中y: 文.ty - 40, 文: 文};
+  return JSON.stringify(中);
 })(%s)
 """
 
@@ -206,9 +213,18 @@ def 点底栏(g, 名, 打印=False):
         return (False, d.get("err", "没找到"))
     import 认屏
     前 = 认屏.认(g)
-    精准点.点舞台(g, d["x"], d["y"], 后等=1.0)
-    time.sleep(0.6)
-    后 = 认屏.认(g)
+    # 图标位置优先；不行再试文字中心（两者相差 ~36px，实测差别就是"能切/切不动"）
+    候选 = [(d["x"], d["y"])]
+    if "中x" in d:
+        候选.append((d["中x"], d["中y"]))
+    后 = 前
+    for (cx, cy) in 候选:
+        精准点.点舞台(g, cx, cy, 后等=1.0)
+        time.sleep(0.6)
+        后 = 认屏.认(g)
+        if 后 != 前:
+            d["x"], d["y"] = cx, cy
+            break
     # ★ 不能信 点舞台 的返回值：页面一切换，回读 stage.mouseX 就失真了，
     #   会出现"实际点成功、函数却报 False"。用**页面名变了**当判据。
     ok = (后 != 前)

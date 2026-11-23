@@ -164,12 +164,88 @@ def 全领(g, 打印=True, 最多=20):
     return 领到, 明细
 
 
+JS_扫头顶 = r"""
+(function(){
+  var L = window.frames[1].Laya;
+  if (!L) return JSON.stringify({ok:false, err:"没有 Laya"});
+  var 容器=null;
+  function 找(n,d){ if(!n||d>40||容器) return;
+    try{ if(n.mapGrid && n.bubbles){ 容器=n; return; } }catch(e){}
+    var c=n._childs||n.children; if(c) for(var i=0;i<c.length;i++) 找(c[i],d+1);
+  }
+  找(L.stage,0);
+  if(!容器) return JSON.stringify({ok:false, err:"当前页面不是封地地图"});
+  function 文(n,d){ var s=''; if(!n||d>3) return s;
+    try{ if(typeof n.text==='string'&&n.text) s+=n.text+' '; }catch(e){}
+    var c=n._childs||n.children;
+    if(c) for(var i=0;i<c.length;i++) s+=文(c[i],d+1);
+    return s;
+  }
+  // 收集这棵子树里所有 skin（"头顶是图案"就是这个）
+  function skins(n,d,acc){ if(!n||d>4) return acc;
+    try{ var sk=n.skin; if(sk && String(sk).length) acc.push(String(sk).slice(-24)); }catch(e){}
+    var c=n._childs||n.children;
+    if(c) for(var i=0;i<c.length;i++) skins(c[i],d+1,acc);
+    return acc;
+  }
+  var B=容器.bubbles||[], out=[];
+  for (var i=0;i<B.length;i++){
+    var b=B[i]; if(!b) continue;
+    var t=文(b,0).replace(/\s+/g,' ').trim();
+    var ev=[]; try{ ev=b._events?Object.keys(b._events):[]; }catch(e){}
+    var 有祖先click=false,p=b,k=0;
+    while(p && k++<8){
+      try{ var e2=p._events?Object.keys(p._events):[]; if(e2.indexOf('click')>=0){ 有祖先click=true; break; } }catch(e){}
+      p=p.parent;
+    }
+    var pt=null; try{ pt=b.localToGlobal(new L.Point(0,0)); }catch(e){}
+    var sk=[]; try{ sk=skins(b,0,[]); }catch(e){}
+    out.push({i:i, 文:t.slice(0,20), 数字:/^\d+$/.test(t)?parseInt(t,10):null,
+      skin:sk.slice(0,4), 自己skin:String(b.skin||'').slice(-24),
+      w:Math.round(b.width||0), h:Math.round(b.height||0),
+      屏x: pt?Math.round(pt.x):null, 屏y: pt?Math.round(pt.y):null,
+      显:b.visible!==false, 可点:b.mouseEnabled!==false,
+      有click: ev.indexOf('click')>=0 || 有祖先click});
+  }
+  return JSON.stringify({ok:true, 共:out.length, 气泡:out});
+})()
+"""
+
+
+def 扫头顶(g):
+    """把封地所有建筑头顶气泡的**原始信息**列出来（只读，不点任何东西）。
+
+    为什么要有它（左总 2026-10-31：建筑的"可领取"是**图案标准**）：
+        老的 `列()` 只认"文字是纯数字"的气泡（绿环上的 1800/3000 那种）。
+        如果改版后头顶换成了纯图案（没有数字文字），`列()` 就会返回 0 个，
+        表现就是"明明有可领取却领不到"。这个函数把 文字 / skin / 尺寸 / 屏坐标 /
+        有没有 click 全打出来，一眼就能看出该按什么判据抓。
+    """
+    try:
+        raw = g.eval(JS_扫头顶.strip())
+        return raw if isinstance(raw, dict) else json.loads(raw)
+    except Exception as e:
+        return {"ok": False, "err": str(e)}
+
+
 def 主():
     import sys
     import 服
     import 认屏
     g = 服.接()
     print("当前页面：%s" % 认屏.认(g))
+    if len(sys.argv) >= 2 and sys.argv[1] == "扫":
+        d = 扫头顶(g)
+        if not d.get("ok"):
+            print("失败：%s" % d.get("err"))
+            return 1
+        print("气泡共 %d 个：" % d["共"])
+        for o in d["气泡"]:
+            标 = "数字" if o["数字"] is not None else ("图案" if o["skin"] else "空")
+            print("  #%-3d %-4s 文=%-12s skin=%-26s %dx%d 屏(%s,%s) 显=%s 可点=%s click=%s"
+                  % (o["i"], 标, o["文"] or "-", (o["skin"] or ["-"])[0], o["w"], o["h"],
+                     o["屏x"], o["屏y"], o["显"], o["可点"], o["有click"]))
+        return 0
     if len(sys.argv) >= 2 and sys.argv[1] == "领":
         前 = 认屏.字面(g)
         领到, 明细 = 全领(g)

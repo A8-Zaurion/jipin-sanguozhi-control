@@ -20,6 +20,38 @@
 """
 
 import json
+import os
+import time
+
+# ---------------- 标定缓存（2026-10-29 期1：消灭"每次标定都要等截图"） ----------------
+# 实测：一次全屏截图 10~13 秒，而标定只为拿"标题栏 45px 偏移"和"截图比 2.0"。
+# 这两个值在同一个窗口布局下永远不变 → 存盘，命中就直接用，一次截图都不截。
+# key 里带 画布尺寸 + 舞台尺寸 + 视口尺寸：窗口一改（拖动/缩放/换全屏）key 就不匹配 → 自动重标。
+# 不信任旧缓存时：标定(g, 强制=True) 或 直接删掉 记忆/坐标缓存.json。
+缓存文件 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "记忆", "坐标缓存.json")
+
+
+def _键(cw, ch, sw, sh, d):
+    return "%.1f|%.1f|%.1f|%.1f|%.1f|%.1f" % (
+        cw, ch, sw, sh, float(d["inner"][0]), float(d["inner"][1]))
+
+
+def _读缓存():
+    try:
+        with open(缓存文件, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _写缓存(键, 几何):
+    try:
+        os.makedirs(os.path.dirname(缓存文件), exist_ok=True)
+        with open(缓存文件, "w", encoding="utf-8") as f:
+            json.dump({"键": 键, "几何": 几何, "时间": time.strftime("%Y-%m-%d %H:%M:%S")},
+                      f, ensure_ascii=False)
+    except Exception:
+        pass
 
 # ---------------- 全局常量（标定一次，全程复用） ----------------
 _态 = {
@@ -87,7 +119,7 @@ def 舞台():
     return (_态["SW"], _态["SH"])
 
 
-def 标定(g, 静默=True, 允许无截图=False):
+def 标定(g, 静默=True, 允许无截图=False, 强制=False):
     """算一次换算常量并存全局。整个过程约 250ms（含一次截图），启动时调一次即可。
 
     优先级：
@@ -120,6 +152,20 @@ def 标定(g, 静默=True, 允许无截图=False):
     if cw < 10 or ch < 10 or sw < 10 or sh < 10:
         raise RuntimeError("画布/舞台尺寸异常：画布 %.0fx%.0f 舞台 %.0fx%.0f（游戏还没画出来？）"
                            % (cw, ch, sw, sh))
+
+    # ★ 缓存命中就直接返回：几何只花了 10ms，省下的是一次 10 秒的截图。
+    #   只有"从未标定过 / 窗口尺寸变了 / 手动强制"才会走到下面的截图分支。
+    键 = _键(cw, ch, sw, sh, d)
+    if not 强制:
+        c = _读缓存()
+        if c and c.get("键") == 键 and (c.get("几何") or {}).get("可靠"):
+            旧 = c["几何"]
+            r = _存({k: 旧[k] for k in ("sx", "sy", "ox", "oy", "SW", "SH",
+                                        "截比", "视口W", "视口H", "可靠")}, "缓存")
+            if not 静默:
+                print("[坐标] 缓存命中（%s），0 截图：×%.4f 偏(%.1f,%.1f)"
+                      % (c.get("时间", "?"), 旧["sx"], 旧["ox"], 旧["oy"]), flush=True)
+            return r
     sx, sy = cw / sw, ch / sh                                # 舞台 → CSS
     ox = float(d["iframe"]["x"]) + float(d["canvas"]["x"])
     oy_几何 = float(d["iframe"]["y"]) + float(d["canvas"]["y"])
@@ -149,10 +195,16 @@ def 标定(g, 静默=True, 允许无截图=False):
             raise RuntimeError("标定需要一次截图确认顶部标题栏，但截图失败：%s" % e)
         oy = 0.0
 
-    r = _存({"sx": sx, "sy": sy, "ox": ox, "oy": oy,
-             "SW": sw, "SH": sh, "截比": 截比,
-             "视口W": float(d["inner"][0]), "视口H": float(d["inner"][1]),
-             "可靠": 可靠}, "画布实测")
+    结果 = {"sx": sx, "sy": sy, "ox": ox, "oy": oy,
+            "SW": sw, "SH": sh, "截比": 截比,
+            "视口W": float(d["inner"][0]), "视口H": float(d["inner"][1]),
+            "可靠": 可靠}
+    r = _存(结果, "画布实测")
+    # 只缓存"经截图确认过"的结果。没确认的（oy 按 0 处理）存进去就是把错值固化，
+    # 下次反而更难查 —— 宁可下次再标一次。
+    if 可靠:
+        _写缓存(键, 结果)
+
 
     # 让老代码仍能读到视口（只做展示，不参与换算）。
     # 客户端（服.代理）不写：给代理设属性要多一次 socket 往返，纯浪费。

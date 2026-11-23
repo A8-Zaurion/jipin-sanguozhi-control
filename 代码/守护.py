@@ -103,18 +103,26 @@ def 游戏窗口在吗():
       ① 游戏没开（eval 当然不通，重启没意义）
       ② 游戏开着但钩子失效（要重新注入）
     只有 ② 才该重启，所以先用窗口标题把 ① 排除掉。
+
+    🔴 2026-11-10 18:5x 修真 bug（与 通道.py 同源）：
+      窗口函数属于 **user32.dll**，这里原先挂在 k32（kernel32）上，
+      每次 AttributeError 被 except 吞掉 → 永远返回 False。
+      虽然当前主循环不再用标题做决策（11-02 那次已改成只看「通道假活」），
+      但这个函数一旦被别处调用就会给出错误答案，必须修。
+      备份 `守护.py.bak_20261110f`。
     """
+    u32 = ctypes.windll.user32
     命中 = []
 
     @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
     def 回调(hwnd, _):
         try:
-            if not k32.IsWindowVisible(hwnd):
+            if not u32.IsWindowVisible(hwnd):
                 return True
-            长 = k32.GetWindowTextLengthW(hwnd)
+            长 = u32.GetWindowTextLengthW(hwnd)
             if 长:
                 buf = ctypes.create_unicode_buffer(长 + 1)
-                k32.GetWindowTextW(hwnd, buf, 长 + 1)
+                u32.GetWindowTextW(hwnd, buf, 长 + 1)
                 if buf.value == "极品三国志":
                     命中.append(hwnd)
         except Exception:
@@ -122,7 +130,7 @@ def 游戏窗口在吗():
         return True
 
     try:
-        k32.EnumWindows(回调, 0)
+        u32.EnumWindows(回调, 0)
     except Exception:
         return False
     return bool(命中)
@@ -294,7 +302,11 @@ def main():
         #   现在有打包版（1 秒启动），所以每 2 秒体检一次，一发现假活立刻重新注入。
         if svc.ready and (time.time() - svc.t_start) > 4 and (time.time() - 上次探[0]) > 3.0:
             上次探[0] = time.time()
-            if 游戏窗口在() and not 通道活():
+            # ★ 2026-11-02 12:3x 修：以前这里还要求 `游戏窗口在()` 为真（窗口标题必须正好是
+            #   「极品三国志」）。实测小程序窗口的标题并不是这个字符串 → 判断恒为 False →
+            #   钩子失效后守护一句话都不说、永不重注入，表现为「开了代码又开了游戏，就是没挂上」。
+            #   现在只认「通道假活」（端口在、eval 不通）这唯一事实，窗口标题不再参与决策。
+            if not 通道活():
                 连续无效[0] += 1
                 if time.time() < 下次允许[0]:
                     continue

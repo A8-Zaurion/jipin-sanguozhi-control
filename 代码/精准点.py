@@ -17,8 +17,24 @@ import json
 import time
 
 # 坐标.py 里维护的换算系数（舞台 → CSS）
+# ⚠ 2026-10-29 起这两个常量**只作历史参考，不再参与换算**。
+#   原因：硬编码 比例=0.6171875 / 标题栏=45 与 坐标.转() 的动态标定不一致，
+#   实测偏差 9~12 像素（小按钮会打偏）。现在全项目只剩 坐标.转() 一份换算。
 比例 = 0.6171875
 标题栏 = 45.0
+
+
+def _转(g, x, y):
+    """舞台坐标 → 设备 CSS 坐标。唯一入口：坐标.转()（没标定就先标定）。
+
+    2026-10-29 修：以前这里算 x*比例, y*比例+标题栏，是抄来的死值。
+    窗口/缩放一变就打偏，而且和 连接.tap 用的那套不是同一个公式 —— 同一次点击
+    在两条路径下落到不同像素，排查时最难发现。现在强制统一。
+    """
+    import 坐标
+    if not 坐标.就绪():
+        坐标.标定(g)          # 拿不到几何/截图时会抛异常 —— 宁可报错，不许盲点
+    return 坐标.转(x, y)
 
 JS_实体 = r"""
 (function(){
@@ -114,7 +130,7 @@ def 长按(g, 舞台x, 舞台y, 秒=1.5, 回读校验=True):
     目标 = (round(x, 1), round(y, 1))
     JS读 = "(function(){var S=window.frames[1].Laya.stage;return JSON.stringify({x:S.mouseX,y:S.mouseY});})()"
 
-    css_x, css_y = x * 比例, y * 比例 + 标题栏
+    css_x, css_y = _转(g, x, y)
     try:
         _发(g, "touchStart", {"x": round(css_x, 1), "y": round(css_y, 1)})
     except Exception as e:
@@ -131,7 +147,7 @@ def 长按(g, 舞台x, 舞台y, 秒=1.5, 回读校验=True):
                 # 没打准：收掉重来一次（只重试一次，长按重试代价高）
                 _发(g, "touchEnd")
                 time.sleep(0.08)
-                css_x, css_y = (x + 偏x) * 比例, (y + 偏y) * 比例 + 标题栏
+                css_x, css_y = _转(g, x + 偏x, y + 偏y)
                 _发(g, "touchStart", {"x": round(css_x, 1), "y": round(css_y, 1)})
                 time.sleep(0.06)
         except Exception:
@@ -155,8 +171,8 @@ def 点舞台(g, 舞台x, 舞台y, 回读校验=True, 最多试=3, 后等=0.0):
     JS读 = "(function(){var S=window.frames[1].Laya.stage;return JSON.stringify({x:S.mouseX,y:S.mouseY});})()"
 
     for 次 in range(最多试):
-        css_x = x * 比例
-        css_y = y * 比例 + 标题栏
+        css_x, css_y = _转(g, x, y)
+        css_x, css_y = round(float(css_x), 2), round(float(css_y), 2)
         try:
             _发(g, "touchStart", {"x": round(css_x, 1), "y": round(css_y, 1)})
         except Exception as e:
@@ -178,12 +194,21 @@ def 点舞台(g, 舞台x, 舞台y, 回读校验=True, 最多试=3, 后等=0.0):
         偏x, 偏y = 目标[0] - 实得[0], 目标[1] - 实得[1]
         if abs(偏x) <= 6 and abs(偏y) <= 6:
             break        # 打准了
-        # 没打准 → 按偏差修正（先把这次按下的收掉，免得粘住）
+        # 没打准 → 先把这次按下的收掉，免得粘住
         try:
             _发(g, "touchEnd")
         except Exception:
             pass
         time.sleep(0.05)
+        # ★ 2026-10-29 实测：stage.mouseX/Y 会读到脏值。
+        #   目标 (60,1037) 发出去，读回来是 (506,1058)，差 446 像素 —— 这不可能是一次触摸的落点，
+        #   是"上一帧残留 / 有别的层刚改写过"的脏数据。老代码拿它做修正 (x+偏x)，
+        #   结果目标被带到 (506,1058) 再点下去，越试越远、点到完全无关的地方。
+        #   所以：偏差 > 60 舞台像素一律判为脏数据 —— 不修正，按原坐标重发。
+        if abs(偏x) > 60 or abs(偏y) > 60:
+            if 次 == 最多试 - 1:
+                break
+            continue
         x, y = x + 偏x, y + 偏y
         if 次 == 最多试 - 1:
             return (False, {"点": 目标, "实得": 实得, "原因": "试了 %d 次都没打准" % 最多试})

@@ -1,0 +1,32 @@
+@echo off
+chcp 65001 >nul
+cd /d "%~dp0"
+set PYTHONIOENCODING=utf-8
+title ThreeKingdoms Daily
+python run.py day
+echo.
+echo ========================================
+echo  Green plaque: new building and chain upgrade
+echo ========================================
+python run.py build 做
+echo.
+echo ========================================
+echo  Resource bubbles: collect all
+echo ========================================
+python run.py res
+echo.
+echo ========================================
+echo  Barracks: train troops and speed up
+echo ========================================
+python run.py train 做
+echo.
+echo ========================================
+echo  Lottery (Yiguan): free draws until Yuanbao
+echo ========================================
+python run.py lottery
+echo.
+echo ========================================
+echo  Done. See lines above for each step.
+echo  Ledger: python run.py log
+echo ========================================
+pause

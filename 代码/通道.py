@@ -23,6 +23,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,19 +92,24 @@ def 游戏窗口在():
       · 窗口都没有 → 你还没开游戏，该等
       · 窗口在但连不上 → 钩子失效了，只能关掉小程序重开（提示你一次）
     """
-    k32 = ctypes.windll.kernel32
+    # ★ 2026-11-10 18:0x 修真 bug：窗口函数属于 **user32.dll**，原代码挂在
+    #   kernel32 上调（IsWindowVisible / GetWindowTextLengthW / GetWindowTextW /
+    #   EnumWindows），每次都抛 AttributeError，又被 except 吞掉 → 永远返回 False。
+    #   后果：启动.py ③ 步「窗口开着但钩子没挂上，请关掉小程序重开」这条提示
+    #   永远不会触发；上一轮也据此误判成「可见窗口里没有小游戏」。
+    u32 = ctypes.windll.user32
     命中 = []
 
     @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND,
                        ctypes.wintypes.LPARAM)
     def 回调(hwnd, _):
         try:
-            if not k32.IsWindowVisible(hwnd):
+            if not u32.IsWindowVisible(hwnd):
                 return True
-            长 = k32.GetWindowTextLengthW(hwnd)
+            长 = u32.GetWindowTextLengthW(hwnd)
             if 长:
                 buf = ctypes.create_unicode_buffer(长 + 1)
-                k32.GetWindowTextW(hwnd, buf, 长 + 1)
+                u32.GetWindowTextW(hwnd, buf, 长 + 1)
                 if buf.value == 游戏标题:
                     命中.append(hwnd)
         except Exception:
@@ -111,7 +117,7 @@ def 游戏窗口在():
         return True
 
     try:
-        k32.EnumWindows(回调, 0)
+        u32.EnumWindows(回调, 0)
     except Exception:
         return False
     return bool(命中)
@@ -265,12 +271,41 @@ def 起常驻服务(等就绪=60, 说=print):
             except Exception:
                 pass
         time.sleep(1.0)
+    # ★ 2026-11-11 09:1x 左总发来一张 cmd 黑窗口截图「就这种」⇒
+    #   旧写法用 CREATE_NEW_CONSOLE，**每起一次服务就弹一个黑窗口**，
+    #   一天调几十次就在屏幕上堆几十个 cmd，看着像"老跳东西出来"。
+    #   现在改静默启动（CREATE_NO_WINDOW）+ 输出重定向到日志，
+    #   既不弹窗，出问题也能翻 记忆/常驻服务.log。
+    日志 = os.path.join(项目根, "记忆", "常驻服务.log")
     try:
-        subprocess.Popen(["cmd", "/c", "chcp 65001>nul && python run.py serve"],
-                         cwd=项目根, creationflags=subprocess.CREATE_NEW_CONSOLE)
-    except Exception as e:
-        说("      ✗ 起不来：%s" % e)
-        return False
+        os.makedirs(os.path.dirname(日志), exist_ok=True)
+        _out = open(日志, "ab", buffering=0)
+    except Exception:
+        _out = subprocess.DEVNULL
+    # ★ 2026-11-11 10:2x 再修一层：光 CREATE_NO_WINDOW 不够 ——
+    #   子进程仍在调用者的进程树/作业里，**父命令一退出服务就被一起回收**，
+    #   于是每次跑脚本都要重新起一遍（这就是「服务老是没在运行」的根因）。
+    #   现在加 DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB，
+    #   服务彻底脱离父进程：一次起好，后面所有脚本直接连，不用每次重建。
+    _flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    _flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    _flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    _flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    try:
+        subprocess.Popen([sys.executable, "run.py", "serve"],
+                         cwd=项目根, stdin=subprocess.DEVNULL,
+                         stdout=_out, stderr=_out, close_fds=True,
+                         creationflags=_flags)
+    except Exception:
+        # BREAKAWAY 在某些作业配置下会被拒（Access denied），退回安全组合再试一次
+        try:
+            subprocess.Popen([sys.executable, "run.py", "serve"],
+                             cwd=项目根, stdin=subprocess.DEVNULL,
+                             stdout=_out, stderr=_out,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
+        except Exception as e:
+            说("      ✗ 起不来：%s" % e)
+            return False
     t0 = time.time()
     while time.time() - t0 < 等就绪:
         if 服务活着():
